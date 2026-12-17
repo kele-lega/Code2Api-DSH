@@ -1,0 +1,16 @@
+- id: ui-settings-models
+  config:
+    credentialOnboarding: false
+- id: credentials
+  disabled: true
+- id: web-runtime
+  config:
+    publicUrl: !!js ctx.webStartup.publicUrl
+    surfaceContext: true
+    openBrowser: !!js ctx.webStartup.openBrowser
+    printUrl: !!js "!ctx.webStartup.openBrowser"
+- insert:
+    - id: code2api-credentials
+      name: ./lib/credentials.js
+    - id: code2api-workbench
+      name: ./lib/index.js

@@ -4,6 +4,8 @@ English | [中文](providers.zh.md)
 
 This guide assumes you started the Web UI through the [root README](../../../README.md#run). Model changes take effect on the next request without restarting the server.
 
+In the Code2Api DSH edition, the top bar manages separate channels, discovers models and sets the default for new chats. Its encrypted store is separate from the standard Web profile described below.
+
 ## Configure DeepSeek
 
 Open **Settings → Models**. The DeepSeek API card exposes one API-key field; enter the key and save it.

@@ -126,6 +126,8 @@ records:
 <a id="understand-the-implementation"></a>
 ## 理解实现
 
+子类可以覆盖 `encodeDocument` 和 `decodeDocument`，在原子写入前保护完整文档，并在解析前解码。加密存储应使用独立路径，拒绝损坏的数据。
+
 <details>
 <summary>实现细节——点击展开</summary>
 

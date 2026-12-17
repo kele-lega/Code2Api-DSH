@@ -9,6 +9,7 @@
     "node": "^24.22.3 || >=26.13.1"
   },
   "workspaces": [
+    "code2api",
     "vendor/*",
     "vendor/im/*",
     "packages/*/*",
@@ -18,6 +19,12 @@
     "website"
   ],
   "scripts": {
+    "code2api": "node code2api/start.mjs",
+    "release:code2api": "node code2api/release.mjs",
+    "pack:code2api": "node code2api/pack.mjs",
+    "test:code2api:browser": "node code2api/tests/browser.mjs",
+    "build:code2api": "pnpm run build:artifacts && pnpm --dir code2api run build && pnpm run build:check",
+    "test:code2api": "pnpm --dir code2api run build && pnpm --dir code2api test",
     "prepare:primary-runtime": "tsx scripts/primary-runtime/prepare.ts",
     "build": "tsx scripts/build.ts --stage-dsh-docs",
     "build:artifacts": "tsx scripts/build.ts --scope artifacts",

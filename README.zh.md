@@ -1,6 +1,14 @@
-# DeepSeek Harness
+# Code2Api DSH
 
 [English](README.md) | 中文
+
+Code2Api DSH 是基于 DeepSeek Harness 的独立定制版。打开本机 Web 工作台，登录 Code2Api，选择号池和模型即可开始编程。也可以使用其他供应商的个人 API 密钥。
+
+**[下载安装包](https://github.com/kele-lega/Code2Api-DSH/releases)** · [中文使用指南](code2api/README.zh.md) · [Development](code2api/DEVELOPMENT.md) · [中文开发指南](code2api/DEVELOPMENT.zh.md)
+
+Windows 解压后双击 `start.cmd`，macOS 双击 `start.command`，Linux 在解压目录运行 `bash start.sh`。首次启动需要联网安装依赖。默认权限为仅可查看。
+
+要从此仓库构建定制版，依次运行 `pnpm install --frozen-lockfile`、`pnpm run build:code2api`、`pnpm run code2api`。下文保留上游项目说明和原生入口。
 
 DeepSeek Harness（`dsh`）是由 [DeepSeek AI](https://deepseek.com) 开发的开源 agent harness（智能体框架）。
 

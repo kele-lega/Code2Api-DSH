@@ -1,0 +1,8 @@
+{
+  "compilerOptions": {
+    "module": "NodeNext", "target": "ES2023", "strict": true, "exactOptionalPropertyTypes": true, "noUncheckedIndexedAccess": true,
+    "types": ["node"], "skipLibCheck": true, "outDir": "lib", "rootDir": "src",
+    "rewriteRelativeImportExtensions": true, "noEmitOnError": true
+  },
+  "include": ["src/**/*.ts"]
+}

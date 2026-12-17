@@ -168,6 +168,8 @@ Model discovery resolves each route’s credential configuration. A missing requ
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 
+Independent HTTP adapters can validate routes with `PiAiAdapter.snapshotProfiles` and bind a per-route Fetch implementation through `resolveFetch`. Use SSE when destination checks depend on this function. WebSocket requests bypass Fetch.
+
 <details>
 <summary>Implementation internals — click to expand</summary>
 

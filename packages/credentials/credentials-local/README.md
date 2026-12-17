@@ -126,6 +126,8 @@ Only your OS user can read the file: the product creates it with owner-only perm
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 
+Subclasses can override `encodeDocument` and `decodeDocument` to protect the complete document before atomic writes and decode it before parsing. An encrypted store must use a separate path and reject damaged data.
+
 <details>
 <summary>Implementation internals — click to expand</summary>
 

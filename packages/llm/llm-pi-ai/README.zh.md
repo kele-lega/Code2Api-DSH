@@ -168,6 +168,8 @@ Config 更新严格验证发生变化的 provider。初始加载将已存储的�
 <a id="understand-the-implementation"></a>
 ## 理解实现
 
+独立 HTTP 适配器可用 `PiAiAdapter.snapshotProfiles` 校验渠道，使用 `resolveFetch` 为每条渠道绑定 Fetch 实现。依赖该函数检查目标地址时应指定 SSE。WebSocket 请求不经过 Fetch。
+
 <details>
 <summary>实现细节——点击展开</summary>
 

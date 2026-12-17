@@ -64,7 +64,7 @@ import type {
 import type { AttachmentStore, ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { idleWatchdog, timeoutOf } from '@deepseek-ai/dsh-timeout'
-import type { ResolvedPiAiProviderProfile } from './config.ts'
+import { resolveProfiles, type PiAiProviderProfile, type ResolvedPiAiProviderProfile } from './config.ts'
 import { requestImageTarget, toPiContext } from './context.ts'
 import { resolveImageRequestBudget } from './image-policy.ts'
 import { conversationUpdates, createModels, getSupportedThinkingLevels } from './models.ts'
@@ -126,6 +126,8 @@ export interface PiAiAdapterOptions {
    * @returns headers to pass to pi-ai after applying Harness attribution.
    */
   prepareHeaders?: (request: PiAiRequestHeaderContext, headers: Headers) => Headers
+  /** Bind an HTTP transport to the same immutable route snapshot as the credential. WebSockets bypass Fetch. */
+  resolveFetch?: (provider: string, profile: ResolvedPiAiProviderProfile) => typeof fetch
   /** Resolve the optional durable attachment service at request time. */
   resolveAttachments?: () => AttachmentStore | undefined
   /** Bridge one attachment reference into the current model-tool execution world. */
@@ -299,6 +301,15 @@ function requestHeaders(
  * restart; model descriptors come from the collection those profiles built.
  */
 export class PiAiAdapter extends LlmAdapter {
+  /**
+   * Validate and snapshot a complete set of HTTP routes owned by an independent adapter.
+   * @param routes - profiles indexed by the provider ids registered with the LLM service.
+   * @returns immutable profiles for the adapter's profiles option.
+   */
+  static snapshotProfiles(routes: Readonly<Record<string, PiAiProviderProfile>>): ReadonlyMap<string, ResolvedPiAiProviderProfile> {
+    return resolveProfiles(structuredClone(routes))
+  }
+
   private snapshot: PiAiSnapshot | undefined
 
   constructor(private readonly config: PiAiAdapterOptions) {
@@ -520,6 +531,7 @@ export class PiAiAdapter extends LlmAdapter {
       let lastResponse: ProviderResponse | undefined
       const events = snapshot.models.streamSimple(model, context, {
         ...profileOptions(profile, reasoning, apiKey),
+        ...this.config.resolveFetch === undefined ? {} : { fetch: this.config.resolveFetch(options.provider, profile) },
         onResponse: (response) => { lastResponse = response },
         ...options.temperature === undefined ? {} : { temperature: options.temperature },
         ...options.maxTokens === undefined ? {} : { maxTokens: options.maxTokens },

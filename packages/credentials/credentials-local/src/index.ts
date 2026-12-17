@@ -536,6 +536,20 @@ export class LocalCredentialProvider extends CredentialProvider {
     debounceMs: z.number().min(0).default(100),
   })
 
+  /** Decode a stored document before parsing or migration. Subclasses can require authenticated encryption. */
+  protected decodeDocument(text: string): Promise<string> { return Promise.resolve(text) }
+
+  /** Encode the complete document before the atomic writer opens its temporary file. */
+  protected encodeDocument(text: string): Promise<string> { return Promise.resolve(text) }
+
+  private async readDocument() {
+    return this.decodeDocument(await readFile(this.spec.filename, 'utf8'))
+  }
+
+  private async persistDocument(text: string) {
+    await writeFileAtomic(this.spec.filename, await this.encodeDocument(text), { mode: 0o600, dirMode: 0o700 })
+  }
+
   private readonly spec: ResolvedSpec
   /**
    * Raw text of the last read or persisted document; `undefined` while the
@@ -714,7 +728,7 @@ export class LocalCredentialProvider extends CredentialProvider {
         else assertStorableApiKey(key, next)
         const nextText = renderRecord(this.text, key, next)
         // 0600: a document holding secrets is never world-readable.
-        await writeFileAtomic(this.spec.filename, nextText, { mode: 0o600, dirMode: 0o700 })
+        await this.persistDocument(nextText)
         this.text = nextText
         this.records.set(key, next)
         // After the commit, on the same terms as a reference write.
@@ -735,7 +749,7 @@ export class LocalCredentialProvider extends CredentialProvider {
         await this.reconcileFromDisk()
         if (!this.records.has(key)) return
         const nextText = renderRecord(this.text, key, undefined)
-        await writeFileAtomic(this.spec.filename, nextText, { mode: 0o600, dirMode: 0o700 })
+        await this.persistDocument(nextText)
         this.text = nextText
         this.records.delete(key)
         this.notifyRecordUpdated(key)
@@ -778,7 +792,7 @@ export class LocalCredentialProvider extends CredentialProvider {
         if (value === undefined && existing === undefined) return
         const nextText = renderRef(this.text, ref, value)
         // 0600: a document holding secrets is never world-readable.
-        await writeFileAtomic(this.spec.filename, nextText, { mode: 0o600, dirMode: 0o700 })
+        await this.persistDocument(nextText)
         this.text = nextText
         if (value === undefined) this.values.delete(ref)
         else this.values.set(ref, value)
@@ -801,7 +815,7 @@ export class LocalCredentialProvider extends CredentialProvider {
     await assertOwnerOnly(this.spec.filename)
     let text: string
     try {
-      text = await readFile(this.spec.filename, 'utf8')
+      text = await this.readDocument()
     } catch (error) {
       if (!isENOENT(error)) throw error
       return
@@ -826,7 +840,7 @@ export class LocalCredentialProvider extends CredentialProvider {
    */
   private async migrateFlatDocument(): Promise<string> {
     return withFileLock(this.spec.filename, async () => {
-      const current = await readFile(this.spec.filename, 'utf8')
+      const current = await this.readDocument()
       const migrated = renderFlatLayoutMigration(current)
       /* v8 ignore next 2 -- the losing side of the cross-process migration race:
          another boot rewrote the document between the unlocked recognize and
@@ -835,7 +849,7 @@ export class LocalCredentialProvider extends CredentialProvider {
          decision itself is the recognizer's covered versioned-document decline. */
       if (migrated === undefined) return current
       // 0600: a document holding secrets is never world-readable.
-      await writeFileAtomic(this.spec.filename, migrated, { mode: 0o600, dirMode: 0o700 })
+      await this.persistDocument(migrated)
       this.ctx.logger.info(
         'credentials-local: migrated %s to the version %d layout; values are unchanged',
         this.spec.filename,
@@ -874,7 +888,7 @@ export class LocalCredentialProvider extends CredentialProvider {
     await assertOwnerOnly(this.spec.filename)
     let text: string | undefined
     try {
-      text = await readFile(this.spec.filename, 'utf8')
+      text = await this.readDocument()
     } catch (error) {
       if (!isENOENT(error)) throw error
       text = undefined

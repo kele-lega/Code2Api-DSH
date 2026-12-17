@@ -1,4 +1,5 @@
 packages:
+  - code2api
   - vendor/*
   - vendor/im/*
   - packages/*/*

@@ -1,0 +1,15 @@
+{
+  "name":"code2api-workbench-portable",
+  "version":"0.1.0",
+  "private":true,
+  "type":"module",
+  "license":"MIT",
+  "dependencies":{
+    "@deepseek-ai/dsh-atomic-write":"0.3.0-rc.3",
+    "@deepseek-ai/dsh":"0.3.0-rc.3",
+    "@earendil-works/pi-ai":"1.10.0",
+    "@napi-rs/keyring":"2.1.3",
+    "zod":"4.6.6",
+    "pnpm":"11.28.5"
+  }
+}

@@ -8,6 +8,7 @@
     "rewriteRelativeImportExtensions": false
   },
   "include": [
+    "code2api/src/**/*.ts",
     "snapshots/session/headless.snapshot.ts",
     "apps/web/product-isolation.ts",
     "apps/web/katex-fonts.ts",

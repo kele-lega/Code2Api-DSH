@@ -1,0 +1,193 @@
+import type { Context } from '@deepseek-ai/cordis'
+import { resolveImageAttachmentAccess, LlmError, type AdapterRegistrationHandle } from '@deepseek-ai/dsh-llm'
+import { PiAiAdapter, type PiAiProviderProfile } from '@deepseek-ai/dsh-llm-pi-ai'
+import { z } from 'zod'
+import { errors, fail, modelId, normalize, Problem, type Route, type Model } from './domain.ts'
+import { classify, request } from './http.ts'
+
+type Target = Pick<Route, 'base' | 'protocol' | 'key' | 'options'>
+export const protocols = {
+  'openai-completions': { path: '/chat/completions', catalog: '/models', auth: 'authorization' },
+  'openai-responses': { path: '/responses', catalog: '/models', auth: 'authorization' },
+  'anthropic-messages': { path: '/v1/messages', catalog: '/v1/models?limit=1000', auth: 'x-api-key' },
+}
+
+function authenticate(headers: Headers, target: Target) {
+  for (const name of ['authorization', 'x-api-key', 'api-key', 'cookie','proxy-authorization']) headers.delete(name)
+  const name = protocols[target.protocol].auth
+  if (name === 'x-api-key') {
+    headers.set(name, target.key)
+    if (!headers.has('anthropic-version')) headers.set('anthropic-version', '2023-06-01')
+  } else headers.set(name, 'Bearer ' + target.key)
+}
+
+const flag = z.union([z.boolean(), z.object({ supported: z.boolean() }).transform(v => v.supported)])
+  .optional().catch(undefined)
+const windowSize = z.int().positive().max(100_000_000).nullish().catch(undefined)
+const entry = z.object({
+  id: modelId, context_length: windowSize, context_window: windowSize,
+  max_input_tokens: windowSize,
+  architecture: z.object({ input_modalities: z.array(z.string()).optional(), output_modalities: z.array(z.string()).optional() }).nullish().catch(undefined),
+  supported_parameters: z.array(z.string()).nullish().catch(undefined),
+  supported_endpoint_types: z.array(z.string()).nullish().catch(undefined),
+  capabilities: z.object({
+    tools: flag, vision: flag, streaming: flag, image_input: flag,
+  }).nullish().catch(undefined),
+})
+const catalog = z.object({ data: z.array(z.unknown()).max(10000) })
+
+/** An omitted field stays unknown. Identifier substrings never assert tool, image or context support. */
+export function parseModels(raw: unknown) {
+  const result = catalog.safeParse(raw)
+  if (!result.success) fail('FORMAT')
+  const rows = new Map<string, Model>()
+  for (const item of result.data.data) {
+    const parsed = entry.safeParse(item)
+    if (!parsed.success) continue
+    const m = parsed.data
+    const endpoints = m.supported_endpoint_types
+    if (endpoints?.length && !endpoints.some(p => ['openai','openai-response','anthropic'].includes(p))) continue
+    if (m.architecture?.output_modalities && !m.architecture.output_modalities.includes('text')) continue
+    if (/(?:^|[-_./])(embedding[s]?|image[s]?|audio|tts|whisper|video|moderation|rerank)(?:$|[-_./])/i.test(m.id)) continue
+    const image = m.capabilities?.image_input ?? m.capabilities?.vision ?? m.architecture?.input_modalities?.includes('image')
+    rows.set(m.id, {
+      id: m.id, context: m.context_length ?? m.context_window ?? m.max_input_tokens ?? undefined,
+      image, tools: m.capabilities?.tools ?? m.supported_parameters?.includes('tools'),
+      streaming: m.capabilities?.streaming,
+    })
+  }
+  if (!rows.size) fail(result.data.data.length ? 'FORMAT' : 'EMPTY')
+  if (rows.size > 4096) fail('FORMAT')
+  return Array.from(rows.values())
+}
+
+export async function discover(target: Target, signal: AbortSignal, send: typeof fetch = fetch) {
+  const { base, protocol } = normalize(target)
+  const headers = new Headers({ accept: 'application/json' })
+  authenticate(headers, target)
+  const start = performance.now()
+  const result = await request(send, base + protocols[protocol].catalog, { headers }, signal,
+    Math.min(60, target.options.seconds), target.options.retries)
+  return { models: parseModels(result.data), ms: Math.round(performance.now() - start) }
+}
+
+export function profileFor(route: Route): PiAiProviderProfile {
+  const { options } = route
+  const profile: PiAiProviderProfile = {
+    displayName: route.name, api: route.protocol, baseURL: route.base, transport: 'sse',
+    timeoutMs: options.seconds * 1000, streamIdleTimeoutMs: options.seconds * 1000,
+    retryPolicy: { mode: 'normal', maxRetries: options.retries },
+    defaultContextWindow: route.hub ? 262144 : 32768,
+    defaultMaxTokens: 8192,
+    models: route.models.map(m => {
+      const efforts = options.reasoning ?? m.reasoning
+      const contextWindow = options.context ?? m.context
+      return {
+        id: m.id,
+        ...(contextWindow === undefined ? {} : { contextWindow }),
+        ...(options.maxTokens === undefined ? {} : { maxTokens: options.maxTokens }),
+        input: (options.image ?? m.image) ? ['text','image'] : ['text'],
+        ...(efforts?.length ? { reasoningEfforts: Object.fromEntries(efforts.map(e => [e,e])) } : {}),
+      }
+    }),
+  }
+  if (route.protocol === 'openai-completions' && new URL(route.base).hostname === 'api.deepseek.com') {
+    profile.compat = { thinkingFormat: 'deepseek', supportsDeveloperRole: false, supportsStore: false }
+  }
+  return profile
+}
+
+export type Authorize = (route: Route, signal: AbortSignal) => Promise<void>
+
+/** Release the credential only to one exact endpoint after validating the SDK's final request. */
+export function transport(route: Route, active: AbortSignal, authorize: Authorize, send: typeof fetch = fetch): typeof fetch {
+  return async (input, init) => {
+    const req = new Request(input, init)
+    const signal = AbortSignal.any([req.signal, active])
+    const url = new URL(req.url)
+    if (req.method !== 'POST' || url.origin + url.pathname !== route.base + protocols[route.protocol].path
+      || url.username || url.password || url.hash) fail('TARGET')
+    await authorize(route, signal)
+    signal.throwIfAborted()
+    const headers = new Headers(req.headers)
+    authenticate(headers, route)
+    let body: string | undefined
+    if (route.options.temperature !== undefined) {
+      const payload = JSON.parse(await req.text())
+      payload.temperature ??= route.options.temperature
+      body = JSON.stringify(payload)
+      headers.delete('content-length')
+    }
+    const res = await send(body === undefined ? req : req.url, {
+      method: 'POST', ...(body === undefined ? {} : { body }), headers, redirect: 'manual', signal, credentials: 'omit',
+    })
+    if (res.ok) return res
+    await res.body?.cancel()
+    const code = classify(res.status)
+    const safe = new Headers()
+    for (const field of ['retry-after', 'retry-after-ms']) {
+      const value = res.headers.get(field)
+      if (value && /^\d{1,10}$/.test(value)) safe.set(field, value)
+    }
+    return Response.json({ error: { message: errors[code], type: code } }, { status: res.status, headers: safe })
+  }
+}
+
+/** A distinct pi-ai adapter has no fallback to shell, native profile or another route's credentials. */
+export class Providers {
+  private bound = new Map<string, { channel: Route, controller: AbortController }>()
+  private profiles = PiAiAdapter.snapshotProfiles({})
+  private registration?: AdapterRegistrationHandle
+  private readonly adapter: PiAiAdapter
+  private readonly ctx: Context
+  constructor(ctx: Context, authorize: Authorize) {
+    this.ctx = ctx
+    this.adapter = new PiAiAdapter({
+      profiles: () => this.profiles,
+      auth: {
+        credentials: { read: async () => undefined, list: async () => [], modify: async () => fail('TARGET'), delete: async () => fail('TARGET') },
+        authContext: { env: async () => undefined, fileExists: async () => false },
+      },
+      // The SDK expects a key. Only transport() receives the real value.
+      resolveApiKey: async () => 'sk-local-transport',
+      resolveFetch: (id, profile) => {
+        const bound = this.bound.get(id)
+        if (!bound || this.profiles.get(id) !== profile) throw new LlmError(errors.TARGET, 'MISSING_CREDENTIAL')
+        return transport(bound.channel, bound.controller.signal, authorize)
+      },
+      resolveAttachments: () => ctx.get('attachments'),
+      resolveImageAccess: (attachments, ref) => resolveImageAttachmentAccess(
+        attachments, path => ctx.get('fs')?.processPathFromHostPath(path), ref,
+      ),
+    })
+  }
+  replace(routes: Route[]) {
+    const next = new Map(PiAiAdapter.snapshotProfiles(Object.fromEntries(routes.map(r => [r.id, profileFor(r)]))))
+    const bound: typeof this.bound = new Map()
+    for (const route of routes) {
+      const prior = this.bound.get(route.id)
+      if (prior && JSON.stringify(prior.channel) === JSON.stringify(route)) {
+        bound.set(route.id, prior)
+        next.set(route.id, this.profiles.get(route.id)!)
+      } else bound.set(route.id, { channel: route, controller: new AbortController() })
+    }
+    const old = this.profiles
+    this.profiles = next
+    try {
+      if (this.registration) this.registration.replace([...next.keys()])
+      else if (next.size) this.registration = this.ctx.llm.registerAdapter([...next.keys()], this.adapter)
+    } catch (error) {
+      this.profiles = old
+      throw error
+    }
+    for (const [id, item] of this.bound) {
+      if (item !== bound.get(id)) item.controller.abort(new Problem('CANCEL'))
+    }
+    this.bound = bound
+  }
+  dispose() {
+    for (const item of this.bound.values()) item.controller.abort()
+    this.bound.clear()
+    this.registration?.()
+  }
+}
