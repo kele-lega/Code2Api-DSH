@@ -79,6 +79,7 @@ if (desktop) child.stdin.on('error', () => {}) // The child can exit before tear
 const done = once(child,'exit')
 let browser
 let page
+let phase = 'Web startup'
 try {
   const url = await new Promise((ok,bad)=>{
     const timer=setTimeout(()=>bad(Error('Web startup timeout')),180000)
@@ -90,20 +91,27 @@ try {
         : output.match(/http:\/\/127\.0\.0\.1:\d+\/\S+(?=\s)/)?.[0]
       if(url){clearTimeout(timer);ok(url)}
     })
-    child.stderr.on('data',bytes=>process.stderr.write(String(bytes).replace(/http\S+/g,'[URL]').slice(0,240)))
+    child.stderr.resume() // Child logs can contain the private bootstrap address.
     done.then(()=>{clearTimeout(timer);bad(Error('Web exited'))})
   })
+  phase = 'unauthenticated request'
   const endpoint = new URL('/code2api/manage',url)
   const req = {method:'POST',body:'{"action":"status"}',headers:{'content-type':'application/json','x-code2api':'1',origin:endpoint.origin}}
   assert.equal((await fetch(endpoint,req)).status,401)
+  phase = 'login panel'
   browser=await chromium.launch({headless:true,executablePath:process.env.CODE2API_TEST_CHROMIUM})
   page=await browser.newPage({viewport:{width:1152,height:770}})
   page.setDefaultTimeout(slow ? 90000 : 14000)
   await page.goto(url)
   const click = selector=>page.locator('#code2api '+selector).click()
   await page.locator('#code2api input[name=username]').waitFor()
-  const cross=await page.request.post(endpoint.toString(),{data:{action:'status'},headers:{origin:'https://other.invalid','x-code2api':'1'}})
+  phase = 'cross-origin rejection'
+  const cross=await page.request.post(endpoint.toString(),{
+    data:{action:'status'}, headers:{origin:'https://other.invalid','x-code2api':'1'},
+    timeout:slow ? 120000 : 30000,
+  })
   assert.equal(cross.status(),403)
+  phase = 'provider discovery'
   await click('[data-do=new]')
   const field = key=>page.locator('#code2api [name='+key+']')
   await field('preset').selectOption('Custom')
@@ -116,6 +124,7 @@ try {
   await field('model').waitFor()
   await page.locator('#code2api #select [name=model]').waitFor()
   assert.equal(await field('model').inputValue(),'local-text')
+  phase = 'model selection'
   const nav=page.waitForEvent('load')
   await click('#select button[type=submit]')
   await nav
@@ -124,6 +133,7 @@ try {
   const box=page.locator('#root [data-composer-input=true]')
   await box.waitFor()
   await page.locator('#root').getByText('local-text',{exact:true}).first().waitFor()
+  phase = 'agent tool call and streaming'
   await box.click()
   await page.keyboard.insertText('Read sample.txt and reply with its summary')
   await page.keyboard.press('Enter')
@@ -133,6 +143,7 @@ try {
   assert.equal(seen[call].model,'local-text')
   assert.ok(seen[call].stream)
   assert.ok(seen.slice(call+1).some(hasResult))
+  phase = 'encrypted storage'
   const privateFile = join(home,'code2api','channels.v1')
   const nativeFile = join(home,'code2api','native.v1')
   assert.ok(existsSync(privateFile) && existsSync(nativeFile))
@@ -143,8 +154,10 @@ try {
   }
   console.log('Browser passed: native Web boot, local auth, provider discovery, model selection, Agent read and tool result, streamed reply')
 } catch(error) {
-  if (page) console.error('UI state:',(await page.locator('body').innerText()).slice(-480), (await page.locator('#code2api #alert').textContent({timeout:800}).catch(()=>'')))
-  console.error(String(error).replaceAll(fixture,'[redacted]').replace(/http\S+/g,'[URL]').slice(0,430))
+  // Playwright exception text can include request cookies. Only report known, static diagnostics.
+  const kinds = ['TimeoutError', 'AssertionError', 'TypeError', 'AbortError']
+  const kind = kinds.includes(error?.name) ? error.name : 'Error'
+  console.error('Browser test failed during', phase, kind)
   process.exitCode=1
 } finally {
   await browser?.close()
