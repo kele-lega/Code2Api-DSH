@@ -26,7 +26,10 @@ const flag = z.union([z.boolean(), z.object({ supported: z.boolean() }).transfor
 const windowSize = z.int().positive().max(100_000_000).nullish().catch(undefined)
 const entry = z.object({
   id: modelId, context_length: windowSize, context_window: windowSize,
-  max_input_tokens: windowSize,
+  contextWindow: windowSize, max_input_tokens: windowSize,
+  max_output_tokens: windowSize, maxOutputTokens: windowSize, max_tokens: windowSize, maxTokens: windowSize,
+  limit: z.object({ context: windowSize, output: windowSize }).nullish().catch(undefined),
+  top_provider: z.object({ max_completion_tokens: windowSize }).nullish().catch(undefined),
   architecture: z.object({ input_modalities: z.array(z.string()).optional(), output_modalities: z.array(z.string()).optional() }).nullish().catch(undefined),
   supported_parameters: z.array(z.string()).nullish().catch(undefined),
   supported_endpoint_types: z.array(z.string()).nullish().catch(undefined),
@@ -51,7 +54,10 @@ export function parseModels(raw: unknown) {
     if (/(?:^|[-_./])(embedding[s]?|image[s]?|audio|tts|whisper|video|moderation|rerank)(?:$|[-_./])/i.test(m.id)) continue
     const image = m.capabilities?.image_input ?? m.capabilities?.vision ?? m.architecture?.input_modalities?.includes('image')
     rows.set(m.id, {
-      id: m.id, context: m.context_length ?? m.context_window ?? m.max_input_tokens ?? undefined,
+      id: m.id, context: m.context_length ?? m.context_window ?? m.contextWindow ?? m.max_input_tokens ?? m.limit?.context ?? undefined,
+      // A provider's advertised capacity is a hint, not an instruction to request that many tokens.
+      outputLimit: m.max_output_tokens ?? m.maxOutputTokens ?? m.max_tokens ?? m.maxTokens
+        ?? m.limit?.output ?? m.top_provider?.max_completion_tokens ?? undefined,
       image, tools: m.capabilities?.tools ?? m.supported_parameters?.includes('tools'),
       streaming: m.capabilities?.streaming,
     })
@@ -73,6 +79,7 @@ export async function discover(target: Target, signal: AbortSignal, send: typeof
 
 export function profileFor(route: Route): PiAiProviderProfile {
   const { options } = route
+  const overrides = new Map(route.overrides?.map(row => [row.model, row.values]))
   const profile: PiAiProviderProfile = {
     displayName: route.name, api: route.protocol, baseURL: route.base, transport: 'sse',
     timeoutMs: options.seconds * 1000, streamIdleTimeoutMs: options.seconds * 1000,
@@ -80,13 +87,15 @@ export function profileFor(route: Route): PiAiProviderProfile {
     defaultContextWindow: route.hub ? 262144 : 32768,
     defaultMaxTokens: 8192,
     models: route.models.map(m => {
-      const efforts = options.reasoning ?? m.reasoning
-      const contextWindow = options.context ?? m.context
+      const params = overrides.get(m.id) ?? options
+      const efforts = params.reasoning ?? m.reasoning
+      const contextWindow = params.context ?? m.context
+      if (params.maxTokens !== undefined && contextWindow !== undefined && params.maxTokens >= contextWindow) fail('LIMIT')
       return {
         id: m.id,
         ...(contextWindow === undefined ? {} : { contextWindow }),
-        ...(options.maxTokens === undefined ? {} : { maxTokens: options.maxTokens }),
-        input: (options.image ?? m.image) ? ['text','image'] : ['text'],
+        ...(params.maxTokens === undefined ? {} : { maxTokens: params.maxTokens }),
+        input: (params.image ?? m.image) ? ['text','image'] : ['text'],
         ...(efforts?.length ? { reasoningEfforts: Object.fromEntries(efforts.map(e => [e,e])) } : {}),
       }
     }),
@@ -112,11 +121,15 @@ export function transport(route: Route, active: AbortSignal, authorize: Authoriz
     const headers = new Headers(req.headers)
     authenticate(headers, route)
     let body: string | undefined
-    if (route.options.temperature !== undefined) {
-      const payload = JSON.parse(await req.text())
-      payload.temperature ??= route.options.temperature
-      body = JSON.stringify(payload)
-      headers.delete('content-length')
+    if (route.options.temperature !== undefined || route.overrides?.some(row => row.values.temperature !== undefined)) {
+      const payload = JSON.parse(await req.clone().text())
+      const override = route.overrides?.find(row => row.model === payload.model)
+      const temperature = (override?.values ?? route.options).temperature
+      if (temperature !== undefined && payload.temperature === undefined) {
+        payload.temperature = temperature
+        body = JSON.stringify(payload)
+        headers.delete('content-length')
+      }
     }
     const res = await send(body === undefined ? req : req.url, {
       method: 'POST', ...(body === undefined ? {} : { body }), headers, redirect: 'manual', signal, credentials: 'omit',
@@ -169,7 +182,14 @@ export class Providers {
       if (prior && JSON.stringify(prior.channel) === JSON.stringify(route)) {
         bound.set(route.id, prior)
         next.set(route.id, this.profiles.get(route.id)!)
-      } else bound.set(route.id, { channel: route, controller: new AbortController() })
+        continue
+      }
+      // Existing streams keep their request parameters. Credential changes must revoke old transports immediately.
+      const priorRoute = prior?.channel
+      const sameCredential = priorRoute && priorRoute.protocol === route.protocol && priorRoute.base === route.base
+        && priorRoute.key === route.key && priorRoute.hub?.user === route.hub?.user && priorRoute.hub?.token === route.hub?.token
+      const controller = prior && sameCredential ? prior.controller : new AbortController()
+      bound.set(route.id, { channel: route, controller })
     }
     const old = this.profiles
     this.profiles = next
@@ -181,7 +201,7 @@ export class Providers {
       throw error
     }
     for (const [id, item] of this.bound) {
-      if (item !== bound.get(id)) item.controller.abort(new Problem('CANCEL'))
+      if (item.controller !== bound.get(id)?.controller) item.controller.abort(new Problem('CANCEL'))
     }
     this.bound = bound
   }

@@ -1,6 +1,8 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-agent-default-model'
 import type {} from '@deepseek-ai/dsh-host-webserver'
+import type {} from '@deepseek-ai/dsh-settings'
+import { z } from 'zod'
 import { dshHomePath } from '@deepseek-ai/dsh-home-paths'
 import { readFileSync } from 'node:fs'
 import type { IncomingMessage } from 'node:http'
@@ -10,7 +12,7 @@ import { Manager } from './manager.ts'
 import { Vault } from './vault.ts'
 
 export const name = 'code2api-workbench'
-export const inject = ['webServer', 'agentDefaultModel', 'llm', 'configEditor']
+export const inject = ['webServer', 'agentDefaultModel', 'llm', 'configEditor', 'settings']
 
 async function readCommand(req: IncomingMessage) {
   const chunks: Buffer[] = []
@@ -30,16 +32,51 @@ export async function apply(ctx: Context) {
   const origin = web.getOrigin()
   if (new URL(origin).hostname !== '127.0.0.1') fail('TARGET')
   const providers = new Providers(ctx, (channel, signal) => manager.authorize(channel, signal))
+  const childNamespace = 'subagent-model-selection-settings'
+  const modelRoute = z.object({ provider: z.string(), model: z.string() })
+  const childSettings = z.object({
+    defaultModel: modelRoute.optional(),
+    enabled: z.boolean().default(false),
+    allowedModels: z.array(modelRoute).default([]),
+  })
   const manager: Manager = new Manager(new Vault(dshHomePath('code2api')), {
     replace: channels => providers.replace(channels),
     current: () => ctx.agentDefaultModel.currentSelection(),
     select: (provider, model) => ctx.agentDefaultModel.saveSelection({ provider, model }),
+    children: {
+      read() {
+        const section = ctx.settings.describe().find(row => row.ns === childNamespace)
+        if (!section) return undefined
+        const parsed = childSettings.safeParse(section.value)
+        if (!parsed.success) fail('CHILD')
+        return {
+          route: parsed.data.defaultModel, revision: section.revision,
+          pool: { enabled: parsed.data.enabled, choices: parsed.data.allowedModels },
+        }
+      },
+      async write(next, revision, pool) {
+        try {
+          await ctx.settings.mutate(childNamespace, [next
+            ? { op: 'set', path: ['defaultModel'], value: { provider: next.provider, model: next.model } }
+            : { op: 'unset', path: ['defaultModel'] },
+            ...pool ? [
+              { op: 'set' as const, path: ['allowedModels'], value: pool.choices },
+              { op: 'set' as const, path: ['enabled'], value: pool.enabled },
+            ] : [],
+          ], revision)
+        } catch (error) {
+          if (error instanceof Error && 'code' in error && error.code === 'SETTINGS_CONFLICT') fail('CONFLICT')
+          fail('CHILD')
+        }
+      },
+    },
   })
   ctx.effect(() => async () => { providers.dispose(); await manager.stop() })
   let bootError: Problem | undefined
   try { await manager.start() } catch (error) { bootError = reported(error) }
-  for (const [file, mime] of [['panel.js', 'text/javascript'], ['panel.css', 'text/css']] as const) {
-    const bytes = readFileSync(new URL('../public/' + file, import.meta.url))
+  for (const [file, mime] of [['icon.svg', 'image/svg+xml'], ['panel.css', 'text/css']] as const) {
+    const dir = file === 'icon.svg' ? '../installers/' : '../public/'
+    const bytes = readFileSync(new URL(dir + file, import.meta.url))
     ctx.effect(() => web.register({
       kind: 'exact', path: '/code2api/' + file, auth: 'required',
       handler(req, res) {
@@ -73,5 +110,5 @@ export async function apply(ctx: Context) {
       }
     },
   }))
-  ctx.effect(() => web.tapIndex(html => html.replace('</body>', '<script type="module" src="/code2api/panel.js"></script></body>')))
+  ctx.effect(() => web.tapIndex(html => html.replace(/<title>[^<]*<\/title>/, '<title>Code2Api DSH</title>')))
 }

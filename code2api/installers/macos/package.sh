@@ -16,30 +16,49 @@ work=$(mktemp -d ./pkg-build.XXXXXXXX)
 trap 'rm -rf -- "$work"' EXIT
 app="$work/root/Code2Api DSH.app"
 id=top.kelelega.code2api.dsh
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-swiftc -O -target "$arch-apple-macos13.5" -framework AppKit Launcher.swift -o "$app/Contents/MacOS/Code2ApiDSH"
-cp app.icns "$app/Contents/Resources/"
-ditto --norsrc --noextattr --noacl payload "$app/Contents/Resources/runtime"
+[[ -f Electron.app/Contents/Resources/app.asar ]]
+ditto --norsrc --noextattr --noacl Electron.app "$app"
+contents="$app/Contents"
+name='Code2Api DSH'
+plist="$contents/Info.plist"
+lipo "$contents/MacOS/Electron" -verify_arch "$arch"
+mv "$contents/MacOS/Electron" "$contents/MacOS/$name"
+cp app.icns "$contents/Resources/electron.icns"
+plutil -replace CFBundleIdentifier -string "$id" "$plist"
+plutil -replace CFBundleName -string "$name" "$plist"
+plutil -replace CFBundleDisplayName -string "$name" "$plist"
+plutil -replace CFBundleExecutable -string "$name" "$plist"
+plutil -replace CFBundleVersion -string "$version" "$plist"
+plutil -replace CFBundleShortVersionString -string "$version" "$plist"
+plutil -replace LSMinimumSystemVersion -string 13.5 "$plist"
+plutil -lint "$plist"
+# Electron resolves each helper via CFBundleName. Keep their bundle IDs distinct.
+for helper in "$contents/Frameworks/Electron Helper"*.app; do
+  original=$(basename "$helper" .app)
+  renamed="$name${original#Electron}"
+  helper_plist="$helper/Contents/Info.plist"
+  case "$original" in
+    *Renderer*) suffix=renderer ;;
+    *GPU*) suffix=gpu ;;
+    *Plugin*) suffix=plugin ;;
+    *) suffix=main ;;
+  esac
+  mv "$helper/Contents/MacOS/$original" "$helper/Contents/MacOS/$renamed"
+  plutil -replace CFBundleIdentifier -string "$id.helper.$suffix" "$helper_plist"
+  plutil -replace CFBundleName -string "$renamed" "$helper_plist"
+  plutil -replace CFBundleExecutable -string "$renamed" "$helper_plist"
+  mv "$helper" "$contents/Frameworks/$renamed.app"
+done
+ditto --norsrc --noextattr --noacl payload "$contents/Resources/runtime"
 chmod -R u+rwX,go+rX,go-w "$app"
-cat > "$app/Contents/Info.plist" <<PLIST
-<?xml version="1.0" encoding="UTF-8"?>
-<plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>$id</string>
-<key>CFBundleName</key><string>Code2Api DSH</string>
-<key>CFBundleDisplayName</key><string>Code2Api DSH</string>
-<key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>$version</string>
-<key>CFBundleShortVersionString</key><string>$version</string>
-<key>CFBundleExecutable</key><string>Code2ApiDSH</string>
-<key>CFBundleIconFile</key><string>app.icns</string>
-<key>LSMinimumSystemVersion</key><string>13.5</string>
-<key>NSHighResolutionCapable</key><true/>
-</dict></plist>
-PLIST
-plutil -lint "$app/Contents/Info.plist"
-# Local code integrity only. This is not an Apple Developer ID signature.
-codesign --force --sign - --timestamp=none "$app"
-codesign --verify --strict "$app"
+# Ad-hoc local code integrity. Developer ID signing and notarization require a release identity.
+sign() { codesign --force --sign - --timestamp=none "$1"; }
+for library in "$contents/Frameworks/Electron Framework.framework"/{Helpers/*,Libraries/*.dylib}; do
+  [[ -f "$library" ]] && sign "$library"
+done
+for nested in "$contents/Frameworks"/*.framework "$contents/Frameworks"/*.app; do sign "$nested"; done
+sign "$app"
+codesign --verify --deep --strict "$app"
 cat > "$work/components.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><array><dict>
@@ -65,5 +84,5 @@ cat > "$work/distribution.xml" <<XML
 XML
 productbuild --distribution "$work/distribution.xml" --package-path "$work" "$work/product.pkg"
 pkgutil --payload-files "$work/product.pkg" > "$work/manifest"
-grep -Fq 'Code2Api DSH.app/Contents/MacOS/Code2ApiDSH' "$work/manifest"
+grep -Fq 'Code2Api DSH.app/Contents/MacOS/Code2Api DSH' "$work/manifest"
 mv "$work/product.pkg" "$asset"

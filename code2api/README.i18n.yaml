@@ -3,20 +3,23 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write code2api/README.md
 /code2api-dsh-user-guide:
-  en: 820a836481aa3950
-  zh: 3cd75df4e039dd31
+  en: 73f3adf17b1fbf98
+  zh: 90ddc02da11048ff
 /code2api-dsh-user-guide/download-and-launch:
-  en: 20be54e80e5409de
-  zh: 092060bdc87bf6c3
+  en: 4141c0a410b34643
+  zh: 95276b76b3b1f311
 /code2api-dsh-user-guide/sign-in-for-the-first-time:
-  en: 6b70d3d857cca7c1
-  zh: bb16a906dc1af2c5
+  en: 4897b3cd9547247c
+  zh: c94473934edbf477
 /code2api-dsh-user-guide/accounts-and-usage:
-  en: 71c76fe47d26e520
-  zh: 34dccc0d30d5b2ab
-/code2api-dsh-user-guide/other-providers:
-  en: faab2fc8475e6c02
-  zh: 4a6365162207c55d
+  en: de457b5d49a50a52
+  zh: 6eff36ccf6555cfe
+/code2api-dsh-user-guide/advanced-settings:
+  en: 60bfb8888ebb7192
+  zh: e544633a95ca7ef7
+/code2api-dsh-user-guide/other-model-services:
+  en: 3b96115a4383e7c5
+  zh: 5c1b0bd77ec093bc
 /code2api-dsh-user-guide/security-and-troubleshooting:
-  en: 87246b26ead43c7c
-  zh: 206a7b395736f929
+  en: 315136dff44e18fb
+  zh: 4d8170fade9cfee2

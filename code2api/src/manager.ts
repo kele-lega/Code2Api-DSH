@@ -1,12 +1,14 @@
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { z } from 'zod'
-import { API, endpoint, fail, label, modelId, normalize, Problem, publicRoute, route, saved, secret, tuning,
+import { API, endpoint, fail, label, modelId, modelTuning, normalize, Problem, publicRoute, route, saved, secret, tuning,
   type Route, type State } from './domain.ts'
 import { Hub, type Grant, type Summary } from './hub.ts'
 import { discover } from './providers.ts'
 import type { Store } from './vault.ts'
 
 const reference = route.shape.id
+const childChoice = z.object({ provider: reference, model: modelId })
+const childPool = z.object({ enabled: z.boolean(), choices: z.array(childChoice).max(64) })
 const channelDraft = endpoint.extend({
   name: label, id: reference.optional(), key: secret.optional(), model: modelId.optional(), options: tuning,
 })
@@ -22,12 +24,22 @@ const command = z.discriminatedUnion('action', [
   z.object({ action: z.literal('probe'), draft: channelDraft }),
   z.object({ action: z.literal('save'), draft: channelDraft }),
   z.object({ action: z.literal('refresh'), id: reference }),
-  z.object({ action: z.literal('options'), id: reference, options: tuning }),
+  z.object({ action: z.literal('options'), id: reference, model: modelId.optional(), options: tuning }),
+  z.object({ action: z.literal('advanced') }),
+  z.object({ action: z.literal('connection'), id: reference, seconds: tuning.shape.seconds, retries: tuning.shape.retries }),
+  z.object({ action: z.literal('inherit'), id: reference, model: modelId }),
+  z.object({ action: z.literal('child'), revision: z.int().nonnegative(), next: childChoice.optional(), pool: childPool.optional() }),
   z.object({ action: z.literal('remove'), id: reference }),
   z.object({ action: z.literal('select'), id: reference, model: modelId }),
 ])
 
+type Choice = { provider: string, model: string }
+type ChildPool = { enabled: boolean, choices: Choice[] }
 interface Runtime {
+  children?: {
+    read(): { route: Choice | undefined, revision: number, pool?: ChildPool } | undefined
+    write(next: Choice | undefined, revision: number, pool?: ChildPool): Promise<void>
+  }
   replace(routes: Route[]): void
   current(): { provider: string, model: string }
   select(provider: string, model: string): Promise<void>
@@ -81,7 +93,11 @@ export class Manager {
     this.state = validated
   }
   private async update(channel: Route) {
-    await this.commit({ ...this.state, routes: [...this.state.routes.filter(r => r.id !== channel.id), channel] })
+    const routes = [...this.state.routes]
+    const index = routes.findIndex(r => r.id === channel.id)
+    if (index < 0) routes.push(channel)
+    else routes[index] = channel
+    await this.commit({ ...this.state, routes })
   }
   private get(id: string) {
     const hit = this.state.routes.find(r => r.id === id)
@@ -90,7 +106,14 @@ export class Manager {
   }
   private async signedOut(reset: boolean) {
     const routes = reset ? [] : this.state.routes.filter(r => !r.hub)
-    await this.commit({ ...this.state, routes, session: undefined, skip: false })
+    let preferences = this.state.preferences
+    if (!reset && this.state.session) {
+      // A profile created before per-group preferences already has its selected model in Harness.
+      const selected = this.runtime.current()
+      const current = this.state.routes.find(r => r.id === selected.provider)
+      if (current?.hub && this.available(selected)) preferences = this.rememberModel(current,selected.model)
+    }
+    await this.commit({ ...this.state, routes, session: undefined, skip: false, preferences: reset ? undefined : preferences })
     this.grant = this.challenge = this.summary = undefined
     for (const id of this.checks.keys()) if (!routes.some(r => r.id === id)) this.checks.delete(id)
   }
@@ -144,22 +167,49 @@ export class Manager {
     await this.update({ ...channel, models })
     this.checks.set(channel.id, { ms, time: Date.now() })
   }
+  private preferenceOwner(member: number, group: string) {
+    return createHash('sha256').update(JSON.stringify([this.state.device, member, group])).digest('hex')
+  }
+  private rememberModel(route: Route, model: string) {
+    const previous = this.state.preferences
+    if (!route.hub) return previous
+    const owner = this.preferenceOwner(route.hub.user, route.hub.group)
+    if (previous?.[0]?.owner === owner && previous[0].model === model) return previous
+    return [{ owner, model }, ...(previous ?? []).filter(p => p.owner !== owner)].slice(0,64)
+  }
   private async activate(id: string, model: string) {
     const route = this.get(id)
     if (!route.models.some(m => m.id === model)) fail('INPUT')
     try { await this.runtime.select(id, model) } catch { fail('SAVE') }
+    const preferences = this.rememberModel(route, model)
+    if (preferences !== this.state.preferences) await this.commit({ ...this.state, preferences })
+  }
+  private available(selection: Choice) {
+    return this.state.routes.some(r => r.id === selection.provider && r.models.some(m => m.id === selection.model))
   }
   private async restoreSelection() {
-    const selected = this.runtime.current().provider
-    if (selected.startsWith('c2a-') && !this.state.routes.some(r => r.id === selected)) {
-      const first = this.state.routes[0]
-      if (first) await this.activate(first.id, first.models[0]!.id)
-      else await this.runtime.select('deepseek-official', 'deepseek-flash')
+    // A removed route must not silently transfer a conversation to a different vendor.
+    const child = this.runtime.children?.read()
+    if (!child) return
+    const valid = (selection: Choice) => !reference.safeParse(selection.provider).success || this.available(selection)
+    const removedDefault = child.route !== undefined && !valid(child.route)
+    const choices = child.pool?.choices.filter(valid)
+    let pool
+    if (child.pool && choices && choices.length !== child.pool.choices.length) {
+      pool = { enabled: child.pool.enabled && choices.length > 0, choices }
     }
+    if (removedDefault || pool) await this.runtime.children?.write(removedDefault ? undefined : child.route, child.revision, pool)
   }
   private view() {
     const member = this.state.session
+    let preferredGroup
+    if (member && this.summary && this.state.preferences) {
+      const pools = new Map(this.summary.pools.map(p => [this.preferenceOwner(member.user, p.group), p.group]))
+      const last = this.state.preferences.find(pref => pools.has(pref.owner))
+      if (last) preferredGroup = pools.get(last.owner)
+    }
     return {
+      preferredGroup,
       account: member && { id: member.user, name: member.username },
       pending: !!this.challenge && this.challenge.expires > Date.now() / 1000,
       summary: this.summary, selected: this.runtime.current(), skip: this.state.skip,
@@ -205,9 +255,17 @@ export class Manager {
         const channel: Route = {
           ...token, base: API, protocol: 'openai-responses', id: prior?.id ?? newId(),
           name: 'Code2Api · ' + pool.name.slice(0, 52), models: [], options: prior?.options ?? tuning.parse({}),
+          overrides: prior?.overrides,
         }
         await this.check(channel, signal)
-        return { ...this.view(), focus: channel.id }
+        if (prior) await this.restoreSelection()
+        const owner = this.preferenceOwner(token.hub.user, pool.group)
+        const current = this.runtime.current()
+        const previous = this.state.preferences?.find(p => p.owner === owner)
+        const model = current.provider === channel.id ? current.model : previous?.model
+        const resumed = model !== undefined && this.get(channel.id).models.some(item => item.id === model)
+        if (resumed) await this.activate(channel.id, model)
+        return { ...this.view(), focus: channel.id, resumed }
       }
       case 'logout':
       case 'reset': {
@@ -226,15 +284,56 @@ export class Manager {
         await this.restoreSelection()
         break
       }
+      case 'advanced': return { ...this.view(), children: this.runtime.children?.read() }
+      case 'child': {
+        const children = this.runtime.children
+        if (!children) fail('CHILD')
+        const { next, pool } = input
+        if (next && !this.available(next)) fail('INPUT')
+        if (pool) {
+          const current = children.read()
+          if (!current || current.revision !== input.revision) fail('CONFLICT')
+          // A native allowlist is edited in native settings. Saving the default alone never replaces it.
+          if (current.pool?.choices.some(c => !reference.safeParse(c.provider).success)) fail('CHILD')
+          if (pool.enabled && !pool.choices.length) fail('CHILD_POOL')
+          const unique = new Set(pool.choices.map(c => JSON.stringify([c.provider, c.model])))
+          if (unique.size !== pool.choices.length || pool.choices.some(c => !this.available(c))) fail('INPUT')
+        }
+        await children.write(next, input.revision, pool)
+        return { ...this.view(), children: children.read() }
+      }
+      case 'connection': {
+        const r = this.get(input.id)
+        await this.update({ ...r, options: { ...r.options, seconds: input.seconds, retries: input.retries } })
+        break
+      }
+      case 'inherit': {
+        const r = this.get(input.id)
+        if (!r.models.some(m => m.id === input.model)) fail('INPUT')
+        await this.update({ ...r, overrides: r.overrides?.filter(row => row.model !== input.model) })
+        break
+      }
       case 'options': {
         const r = this.get(input.id)
-        await this.update({ ...r, options: input.options })
+        if (!input.model) {
+          await this.update({ ...r, options: input.options })
+          break
+        }
+        const item = r.models.find(m => m.id === input.model)
+        if (!item) fail('INPUT')
+        const values = modelTuning.parse(input.options)
+        const context = values.context ?? item.context
+        if (context !== undefined && values.maxTokens !== undefined && values.maxTokens >= context) fail('LIMIT')
+        const overrides = (r.overrides ?? []).filter(row => row.model !== input.model)
+        overrides.push({ model: input.model, values })
+        await this.update({ ...r, overrides })
         break
       }
       case 'refresh': {
         const r = this.get(input.id)
         if (r.hub) await this.authorized(signal)
         await this.check(r, signal)
+        await this.restoreSelection()
         return { ...this.view(), focus: r.id }
       }
       case 'probe':
@@ -248,12 +347,14 @@ export class Manager {
         const key = draft.key ?? prior?.key
         if (!key) fail('KEY')
         const id = !changed && prior ? prior.id : newId()
-        const candidate = { ...target, id, key, name: draft.name, options: draft.options }
+        const candidate = { ...target, id, key, name: draft.name, options: draft.options,
+          overrides: changed ? undefined : prior?.overrides }
         if (input.action === 'probe') return { ...this.view(), probe: await discover(candidate, signal, this.send) }
         if (draft.model) {
           await this.update({ ...candidate, models: [{ id: draft.model }] })
           this.checks.delete(id)
         } else await this.check({ ...candidate, models: [] }, signal)
+        if (prior) await this.restoreSelection()
         return { ...this.view(), focus: id }
       }
       case 'select': await this.activate(input.id, input.model); break

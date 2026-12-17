@@ -488,6 +488,22 @@ describe('Web session model selection', () => {
     await ctx.fiber.dispose()
   })
 
+  it('keeps a picker change local when defaults have a dedicated editor', async () => {
+    const { ctx, sessionId } = await harness()
+    onTestFinished(async () => { await ctx.fiber.dispose() })
+    const save = vi.fn()
+    const remote = await createSessionTestRemote(ctx, {
+      defaultModelSelection: () => ({ provider: 'deepseek-official', model: 'deepseek-chat' }),
+      saveDefaultModelSelection: save,
+      saveSessionModelAsDefault: false,
+      cwd: '/tmp',
+    })
+    const change = { provider: 'deepseek-official', model: 'deepseek-reasoner' }
+    expectValue(await remote.selectModel({ sessionId, ...change }))
+    expect(currentSelection(ctx, sessionId)).toMatchObject(change)
+    expect(save).not.toHaveBeenCalled()
+  })
+
   it('accepts consecutive model switches while default persistence is blocked', async () => {
     const { ctx, sessionId } = await harness()
     const release = Promise.withResolvers<undefined>()

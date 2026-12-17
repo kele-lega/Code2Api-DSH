@@ -4,11 +4,14 @@ import { homedir } from 'node:os'
 import { pathToFileURL } from 'node:url'
 const root=import.meta.dirname
 // Native windows use exit codes for known startup failures and never display child logs.
-const installed = process.argv[1] === join(root, 'desktop.mjs')
+if (!process.connected || !process.argv[1]?.endsWith('desktop.mjs')) {
+  console.error('请从应用菜单打开 Code2Api DSH。')
+  process.exit(72)
+}
 const local=join(root,'node_modules/@deepseek-ai/dsh/lib/bin.js')
 const cli=existsSync(local)?local:resolve(root,'../apps/cli/lib/bin.js')
 const home=resolve(process.env.CODE2API_HOME || join(homedir(),'.code2api-harness'))
-const port=Number(process.env.CODE2API_PORT ?? 3086)
+const port=Number(process.env.CODE2API_PORT ?? 0)
 
 async function launch() {
   if (!Number.isInteger(port) || port<0 || port>65535) throw Error('port')
@@ -23,7 +26,7 @@ async function launch() {
   if (!existsSync(patch)) {
     const rows = [
       {id:'locale',config:{preference:'zh'}},
-      {id:'workspace-controller',config:{documentsDirectory:join(homedir(),'Code2Api Projects')}},
+      {id:'workspace-controller',config:{documentsDirectory:join(process.env.CODE2API_HOME || homedir(),'Code2Api Projects')}},
     ]
     writeFileSync(patch, JSON.stringify(rows,null,2)+'\n', {flag:'wx',mode:0o600})
   }
@@ -41,10 +44,8 @@ launch().catch(error=>{
   }
   console.error(notice[error.kind ?? error.message] ?? '启动失败。请检查本机运行环境、安全存储和端口占用。')
   process.exitCode=1
-  if (installed) {
-    if (error.kind === 'VAULT') process.exitCode=77
-    else if (error.message === 'port' || error.code === 'EADDRINUSE') process.exitCode=78
-    else if (error.message === 'build') process.exitCode=72
-    else if (['EACCES', 'ENOSPC', 'ENOTDIR', 'EROFS'].includes(error.code)) process.exitCode=73
-  }
+  if (error.kind === 'VAULT') process.exitCode=77
+  else if (error.message === 'port' || error.code === 'EADDRINUSE') process.exitCode=78
+  else if (error.message === 'build') process.exitCode=72
+  else if (['EACCES', 'ENOSPC', 'ENOTDIR', 'EROFS'].includes(error.code)) process.exitCode=73
 })

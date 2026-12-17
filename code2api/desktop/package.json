@@ -1,0 +1,9 @@
+{
+  "name": "code2api-dsh",
+  "productName": "Code2Api DSH",
+  "version": "0.1.2",
+  "private": true,
+  "type": "module",
+  "main": "main.mjs",
+  "license": "MIT"
+}

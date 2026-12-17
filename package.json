@@ -19,11 +19,12 @@
     "website"
   ],
   "scripts": {
-    "code2api": "node code2api/start.mjs",
+    "code2api": "node code2api/installers/dev.mjs",
     "release:code2api": "node code2api/release.mjs",
     "installer:code2api": "node code2api/installers/build.mjs",
     "pack:code2api": "node code2api/pack.mjs",
-    "test:code2api:browser": "node code2api/tests/browser.mjs",
+    "test:code2api:desktop": "node code2api/tests/desktop.mjs",
+    "test:code2api:browser": "pnpm run test:code2api:desktop",
     "build:code2api": "pnpm run build:artifacts && pnpm --dir code2api run build && pnpm run build:check",
     "test:code2api": "pnpm --dir code2api run build && pnpm --dir code2api test",
     "prepare:primary-runtime": "tsx scripts/primary-runtime/prepare.ts",

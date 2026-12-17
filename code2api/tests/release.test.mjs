@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pack } from '../pack.mjs'
+import { desktopRuntime } from '../installers/electron.mjs'
 import { assemble, targets } from '../release.mjs'
 
 function fixture(t) {
@@ -18,6 +19,9 @@ test('one pinned Node archive for every operating system and processor', () => {
     'darwin-arm64', 'darwin-x64', 'linux-arm64', 'linux-x64', 'win-arm64', 'win-x64',
   ])
   for (const item of list) {
+    const electron = desktopRuntime(item)
+    assert.equal(new URL(electron.url).origin,'https://github.com')
+    assert.match(electron.digest,/^[a-f0-9]{64}$/)
     assert.match(item.digest, /^[a-f0-9]{64}$/)
     assert.ok(item.url.endsWith('/' + item.filename))
     assert.equal(new URL(item.url).origin, 'https://nodejs.org')
@@ -26,22 +30,18 @@ test('one pinned Node archive for every operating system and processor', () => {
 
 test('packages contain the intended launchers, patched modules and attribution without local state', t => {
   const dir = fixture(t)
-  for (const [os, launchers] of Object.entries({
-    installed: [], linux: ['start.sh'], win: ['start.cmd'], darwin: ['start.command', 'start.sh'],
-    universal: ['start.cmd','start.command','start.sh'],
-  })) {
-    const stage = join(dir, os)
-    pack(stage, os)
-    const files = readdirSync(stage, { recursive: true })
-    assert.deepEqual(files.filter(f => /^start\.(cmd|command|sh)$/.test(f)).sort(), launchers)
-    for (const file of ['LICENSE', 'KEYRING-LICENSE.txt', 'THIRD_PARTY_NOTICES.md', 'lib/local.js', 'lib/adapter.js', 'UserGuide.zh.md']) {
-      assert.ok(existsSync(join(stage, file)), file)
-    }
-    assert.match(readFileSync(join(stage, 'lib/providers.js'), 'utf8'), /\.\/adapter\.js/)
-    assert.match(readFileSync(join(stage, 'lib/credentials.js'), 'utf8'), /\.\/local\.js/)
-    assert.ok(files.every(f => !/node_modules|native\.v1|channels\.v1|\.env|\.credentials|tests|\.log$/.test(f)))
-    if (os === 'win') assert.doesNotMatch(readFileSync(join(stage, 'start.cmd'), 'utf8'), /(?<!\r)\n/)
+  const stage = join(dir, 'app')
+  pack(stage)
+  const files = readdirSync(stage, { recursive: true })
+  assert.deepEqual(files.filter(f => /^start\.(cmd|command|sh)$/.test(f)), [])
+  for (const file of ['LICENSE', 'KEYRING-LICENSE.txt', 'THIRD_PARTY_NOTICES.md', 'lib/local.js', 'lib/adapter.js',
+    'lib/session-controller.js','lib/desktop-auth-provider.js','ui/lib/client.js','desktop.mjs','UserGuide.zh.md']) {
+    assert.ok(existsSync(join(stage, file)), file)
   }
+  assert.match(readFileSync(join(stage, 'lib/providers.js'), 'utf8'), /\.\/adapter\.js/)
+  assert.match(readFileSync(join(stage, 'lib/credentials.js'), 'utf8'), /\.\/local\.js/)
+  assert.match(readFileSync(join(stage, 'web.patch.yml'), 'utf8'), /openBrowser: false/)
+  assert.ok(files.every(f => !/node_modules|native\.v1|channels\.v1|\.env|\.credentials|tests|\.log$/.test(f)))
 })
 
 test('a damaged runtime cannot create a partial release or overwrite an existing directory', async t => {

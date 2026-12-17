@@ -2,11 +2,13 @@
 
 English | [中文](README.zh.md)
 
-Code2Api DSH is an independent edition of DeepSeek Harness. Open the local Web workbench, sign into Code2Api, and pick a pool and model. You can also use a personal API key from another provider.
+Code2Api DSH is a standalone desktop edition of DeepSeek Harness. Open the workbench, sign in to Code2Api, choose a default group and pick a default model once. Switch models in an individual conversation or use a personal key from another provider.
 
 **[Download for Windows, macOS or Linux](https://github.com/kele-lega/Code2Api-DSH/releases/latest)** · [Setup guide](code2api/README.md) · [Development](code2api/DEVELOPMENT.md) · [中文开发指南](code2api/DEVELOPMENT.zh.md)
 
-Install the `.exe` on Windows, `.pkg` on Mac or `.deb` on Debian and Ubuntu desktops. Open **Code2Api DSH** from the application menu. Node.js and application dependencies are included. New sessions start with read-only permissions.
+Install the `.exe` on Windows, `.pkg` on Mac or `.deb` on Debian and Ubuntu desktops. Open **Code2Api DSH** from the application menu. The desktop runtime, Node.js and application dependencies are included. New sessions start with read-only permissions.
+
+Select the model next to the composer and open **Advanced settings** to adjust context, output, temperature, image input and reasoning efforts per model. Choose a default subagent model or allow the agent to pick from a designated pool.
 
 To run the custom edition from this repository, use `pnpm install --frozen-lockfile`, `pnpm run build:code2api`, then `pnpm run code2api`. The following sections describe the upstream project and native launch commands.
 

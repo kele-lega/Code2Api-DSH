@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write README.md
 /code2api-dsh:
-  en: ec77684fa218d97a
-  zh: 6868528b1b70db8c
+  en: afb853daba1dc2f0
+  zh: af1b963b9fca5d00
 /code2api-dsh/developer-preview:
   en: 4ef4d8a71ac143f0
   zh: 1bfc3149ba8e5543

@@ -1,3 +1,6 @@
+!if "${ARCH}" == "x64"
+  Target amd64-unicode
+!endif
 Unicode true
 RequestExecutionLevel user
 ManifestDPIAware true
@@ -57,6 +60,15 @@ Var Stage
     MessageBox MB_OK|MB_ICONSTOP "请先退出 Code2Api DSH，然后重新运行安装或卸载程序。" /SD IDOK
     Abort
   ${EndIf}
+  ; Existing Electron windows hold their executable open. Probe write access without modifying it.
+  ${If} ${FileExists} "$INSTDIR\program\Code2ApiDSH.exe"
+    System::Call 'kernel32::CreateFileW(w "$INSTDIR\program\Code2ApiDSH.exe", i 0x40000000, i 0, p 0, i 3, i 0, p 0) p.r0'
+    ${If} $0 == -1
+      MessageBox MB_OK|MB_ICONSTOP "请退出 Code2Api DSH 并关闭正在访问其文件的程序，然后重试。" /SD IDOK
+      Abort
+    ${EndIf}
+    System::Call 'kernel32::CloseHandle(p r0)'
+  ${EndIf}
 !macroend
 
 Function .onInit
@@ -109,9 +121,12 @@ known:
   IfErrors busy
   SetOutPath "$Stage"
   File /r "payload/*.*"
-  File "${WORK}/Code2ApiDSH.exe"
   WriteUninstaller "$Stage\Uninstall.exe"
   IfErrors failed
+  IfFileExists "$Stage\Code2ApiDSH.exe" +2 0
+  Goto failed
+  IfFileExists "$Stage\resources\app.asar" +2 0
+  Goto failed
   IfFileExists "$Stage\node\node.exe" +2 0
   Goto failed
   IfFileExists "$Stage\app\desktop.mjs" +2 0

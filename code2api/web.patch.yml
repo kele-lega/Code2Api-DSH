@@ -1,16 +1,36 @@
+- id: ui-settings-account
+  disabled: true
+- id: ui-account-notifications
+  disabled: true
+- id: llm-deepseek-account
+  disabled: true
+- id: ui-brand-official
+  disabled: true
+- id: session-controller
+  config:
+    saveSessionModelAsDefault: false
 - id: ui-settings-models
   config:
     credentialOnboarding: false
 - id: credentials
   disabled: true
+# Installed editions admit only the desktop window. No URL or sign-in token is printed.
+- id: authentication-token
+  disabled: true
+- id: remote-connection
+  disabled: true
 - id: web-runtime
   config:
     publicUrl: !!js ctx.webStartup.publicUrl
-    surfaceContext: true
-    openBrowser: !!js ctx.webStartup.openBrowser
-    printUrl: !!js "!ctx.webStartup.openBrowser"
+    surfaceContext: false
+    openBrowser: false
+    printUrl: false
 - insert:
+    - id: code2api-desktop-auth
+      name: ./lib/desktop-auth.js
     - id: code2api-credentials
       name: ./lib/credentials.js
     - id: code2api-workbench
       name: ./lib/index.js
+    - id: code2api-desktop-ui
+      name: ./ui/lib/index.js

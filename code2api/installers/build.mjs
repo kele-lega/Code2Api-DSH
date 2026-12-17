@@ -5,7 +5,8 @@ import { createRequire } from 'node:module'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { parseArgs } from 'node:util'
 import { pack } from '../pack.mjs'
-import { sha256, stageRuntime, targets } from '../release.mjs'
+import { sha256, stageRuntime, targets } from './runtimes.mjs'
+import { desktop } from './electron.mjs'
 import { icons } from './icons.mjs'
 
 const source = import.meta.dirname
@@ -13,7 +14,7 @@ const json = path => JSON.parse(readFileSync(path, 'utf8'))
 const version = json(join(source, '../package.json')).version
 const names = { darwin: 'macOS', linux: 'Linux', win: 'Windows' }
 const extensions = { darwin: 'pkg', linux: 'deb', win: 'exe' }
-const recipes = { darwin: ['Launcher.swift', 'package.sh'], win: ['Launcher.cs', 'setup.nsi', 'package.sh'],
+const recipes = { darwin: ['package.sh'], win: ['setup.nsi', 'package.sh'],
   linux: ['code2api-dsh', 'code2api-dsh.desktop', 'package.sh'] }
 
 /** Keep filenames unambiguous in GitHub's alphabetical asset list. */
@@ -67,6 +68,14 @@ async function prepareModules(payload, t) {
   // Cross-packaging must never execute foreign binaries or package installation hooks.
   execute('npm', ['ci', '--os=' + platform, '--cpu=' + t.arch, '--libc=glibc', '--ignore-scripts',
     '--no-audit', '--no-fund', '--prefer-offline', '--include=optional', '--bin-links=true'], app)
+  // Preserve upstream defaults everywhere except this profile's opt-out from saving temporary model switches.
+  const controller = join(modules, '@deepseek-ai/dsh-api-session-controller')
+  const pinned = json(join(controller, 'package.json')).version
+  if (pinned !== json(join(modules, '@deepseek-ai/dsh/package.json')).version
+    || pinned !== json(join(source, '../../packages/api/session-controller/package.json')).version) {
+    throw Error('Session controller version mismatch')
+  }
+  renameSync(join(app, 'lib/session-controller.js'), join(controller, 'lib/index.js'))
   const pty = join(modules, 'node-pty/prebuilds', binding)
   for (const name of ['@deepseek-ai/dsh/lib/bin.js', '@napi-rs/keyring-' + binding + suffix,
     '@vscode/ripgrep-' + binding + '/bin/rg' + (t.os === 'win' ? '.exe' : ''),
@@ -104,11 +113,11 @@ export async function prepare(root, target, cache) {
   const payload = join(root, 'payload')
   const app = join(payload, 'app')
   await stageRuntime(t, cache, root)
-  pack(app, 'installed')
-  copyFileSync(join(source, 'desktop.mjs'), join(app, 'desktop.mjs'))
+  pack(app)
   unpackNode(root, payload, t)
   await prepareModules(payload, t)
   await icons(root, t.os)
+  await desktop(root, payload, t, cache)
   const recipe = { win: 'windows', darwin: 'macos', linux: 'linux' }[t.os]
   for (const name of recipes[t.os]) copyFileSync(join(source, recipe, name), join(root, name))
   writeFileSync(join(root, 'version.txt'), t.version + '\n')
@@ -117,7 +126,8 @@ export async function prepare(root, target, cache) {
   return t
 }
 
-async function build({ target, cache, out, prepareOnly }) {
+/** Prepare a self-contained installer, leaving existing outputs untouched. */
+export async function build({ target, cache, out, prepareOnly }) {
   const t = artifact(target)
   const dest = resolve(out ?? join(source, '../../dist/installers'))
   const result = join(dest, prepareOnly ? t.id : t.asset)

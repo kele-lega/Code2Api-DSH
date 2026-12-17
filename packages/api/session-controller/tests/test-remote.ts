@@ -96,6 +96,7 @@ export interface TestSessionRemoteDefaults {
   readonly cwd: string
   readonly saveDefaultModelSelection?: (selection: AgentModelSelection) => void | Promise<void>
   readonly listWorkSliceMs?: number
+  readonly saveSessionModelAsDefault?: boolean
 }
 
 const installed = new WeakMap<Context, SessionController>()
@@ -395,6 +396,7 @@ async function installControllers(
     controller = new TestController(
       ctx,
       {
+        ...defaults.saveSessionModelAsDefault === undefined ? {} : { saveSessionModelAsDefault: defaults.saveSessionModelAsDefault },
         ...defaults.listWorkSliceMs === undefined ? {} : { listWorkSliceMs: defaults.listWorkSliceMs },
       },
     )

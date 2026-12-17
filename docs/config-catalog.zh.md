@@ -279,6 +279,8 @@ export interface Config {
   readonly nativeOpen?: never
   /** Positive integral milliseconds of list work before yielding between complete rows. */
   readonly listWorkSliceMs?: number
+  /** Save Session picker selections for new Sessions. Disable when defaults have a dedicated editor. */
+  readonly saveSessionModelAsDefault?: boolean
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-api-session-controller -->

@@ -1,11 +1,11 @@
 {
   "name": "code2api-workbench",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "license": "MIT",
   "type": "module",
   "scripts": {
-    "build": "tsc-compat -p tsconfig.json",
+    "build": "tsc-compat -p tsconfig.json && tsc-compat -p ui/tsconfig.json && cd ui && tsdown --config-loader native",
     "test": "node --test tests/*.test.mjs"
   },
   "dependencies": {
@@ -15,6 +15,7 @@
     "@deepseek-ai/dsh-credentials-local": "workspace:*",
     "@deepseek-ai/dsh-error": "workspace:*",
     "@deepseek-ai/dsh-home-paths": "workspace:*",
+    "@deepseek-ai/dsh-host-authentication-desktop": "workspace:*",
     "@deepseek-ai/dsh-host-webserver": "workspace:*",
     "@deepseek-ai/dsh-llm": "workspace:*",
     "@deepseek-ai/dsh-llm-pi-ai": "workspace:*",
@@ -22,8 +23,15 @@
     "zod": "4.6.6"
   },
   "devDependencies": {
+    "@deepseek-ai/cordis-plugin-loader": "workspace:~",
+    "@deepseek-ai/dsh-settings": "workspace:*",
+    "@electron/asar": "3.4.1",
+    "@electron/fuses": "1.8.0",
     "@types/node": "^22.20.1",
+    "electron": "44.11.5",
     "playwright": "1.61.1",
+    "react": "^19.3.1",
+    "resedit": "1.7.2",
     "typescript": "^6.0.3"
   }
 }

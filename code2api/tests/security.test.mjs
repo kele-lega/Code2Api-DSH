@@ -9,7 +9,7 @@ import { request, retryDelay } from '../lib/http.js'
 import { Manager } from '../lib/manager.js'
 import { HUB, normalize } from '../lib/domain.js'
 import { Vault } from '../lib/vault.js'
-import { parseModels, transport } from '../lib/providers.js'
+import { parseModels, profileFor, transport } from '../lib/providers.js'
 
 const signal = new AbortController().signal
 const now = Math.floor(Date.now()/1000)
@@ -43,7 +43,7 @@ function mockHub(options = {}) {
     if (pathname === '/v1/models') {
       assert.equal(h.get('authorization'),'Bearer sk-test-member')
       assert.equal(h.has('cookie'),false)
-      return Response.json({data:[{id:'catalog-entry'}]})
+      return Response.json({data:options.models ?? [{id:'catalog-entry'}]})
     }
     assert.equal(h.get('authorization'),'Bearer short-lived-token')
     assert.equal(h.has('cookie'),false)
@@ -67,10 +67,10 @@ function mockHub(options = {}) {
   return {send,calls}
 }
 
-async function setup(send, state=initial()) {
+async function setup(send, state=initial(), children) {
   const store = {state,read:async()=>store.state,write:newState=>{store.state=newState}}
   let selected={provider:'deepseek-official',model:'deepseek-flash'}
-  const runtime={replace:()=>{},current:()=>selected, select:async(provider,model)=>{selected={provider,model}}}
+  const runtime={children,replace:()=>{},current:()=>selected, select:async(provider,model)=>{selected={provider,model}}}
   const manager=new Manager(store,runtime,send)
   await manager.start()
   const run=(action,rest={})=>manager.dispatch({action,...rest},signal)
@@ -211,6 +211,19 @@ test('capabilities honor only advertised values and filter embedding endpoints',
   assert.equal(models[1].image,undefined)
 })
 
+test('advertised output limits are distinct from the user request budget',()=>{
+  const models=parseModels({data:[
+    {id:'one',max_output_tokens:24000},
+    {id:'two',top_provider:{max_completion_tokens:34000}},
+    {id:'three',limit:{context:130000,output:32000}},
+    {id:'four',max_tokens:0},
+  ]})
+  assert.deepEqual(models.map(m=>m.outputLimit),[24000,34000,32000,undefined])
+  assert.equal(models[2].context,130000)
+  const result=profileFor({models,options:{seconds:120,retries:0},protocol:'openai-responses'})
+  assert.ok(result.models.every(model=>model.maxTokens===undefined))
+})
+
 test('simultaneous first launch creates a single device and a single OS key', async t=>{
   const dir=mkdtempSync(join(tmpdir(),'c2a-first-'))
   t.after(()=>rmSync(dir,{recursive:true,force:true}))
@@ -230,4 +243,128 @@ test('model discovery accepts boolean or structured capabilities and ignores uns
   assert.equal(m.context,100000)
   assert.equal(m.tools,false)
   assert.equal(m.streaming,undefined)
+})
+
+test('default selection survives reauthentication only for the same installation, member, group and available model',async()=>{
+  const config={models:[{id:'small'},{id:'large'}]}
+  const {send}=mockHub(config)
+  const {run,store}=await setup(send)
+  async function signIn() {
+    await run('login',credentials)
+    return await run('connect',{group:'a'})
+  }
+  const first=await signIn()
+  assert.equal(first.resumed,false)
+  await run('select',{id:first.focus,model:'large'})
+  const selection=await run('logout')
+  assert.equal(selection.routes.length,0)
+  assert.doesNotMatch(JSON.stringify(store.state),/tester|test-session|test-member|short-lived-token|dummy-password/)
+  assert.equal(store.state.preferences.length,1)
+  assert.deepEqual(Object.keys(store.state.preferences[0]).sort(),['model','owner'])
+  const again=await signIn()
+  assert.equal(again.resumed,true)
+  assert.notEqual(again.focus,first.focus)
+  assert.deepEqual(again.selected,{provider:again.focus,model:'large'})
+  await run('logout')
+  const another=await setup(send,{...store.state,device:'010101010101'})
+  await another.run('login',credentials)
+  assert.equal((await another.run('connect',{group:'a'})).resumed,false)
+  config.models=[{id:'small'}]
+  assert.equal((await signIn()).resumed,false)
+  await run('reset')
+  assert.equal(store.state.preferences,undefined)
+  config.models.push({id:'large'})
+  assert.equal((await signIn()).resumed,false)
+})
+
+test('model parameters remain isolated across providers and connection changes, and reset restores inherited settings',async()=>{
+  const send=async()=>Response.json({data:[{id:'m',context_length:12000},{id:'second',context_length:8000}]})
+  const {run,store}=await setup(send)
+  const draft={name:'one',base:'https://first.example/v1',protocol:'openai-completions',key:'fixture',options:{temperature:0.4}}
+  const {focus:id}=await run('save',{draft})
+  await run('save',{draft:{...draft,name:'two',base:'https://second.example/v1',key:'other'}})
+  await run('connection',{id,seconds:65,retries:0})
+  for (const options of [{context:4096,maxTokens:4096},{maxTokens:14000}]) {
+    await assert.rejects(run('options',{id,model:'m',options}),{kind:'LIMIT'})
+  }
+  assert.equal(store.state.routes[0].overrides,undefined)
+  await assert.rejects(run('options',{id,model:'x',options:{}}),{kind:'INPUT'})
+  const options={context:65536,maxTokens:1234,image:true,temperature:0,reasoning:['low','high']}
+  await run('options',{id,model:'m',options})
+  const [one,two]=store.state.routes
+  assert.equal(one.id,id)
+  const a=profileFor(one)
+  assert.equal(a.timeoutMs,65000)
+  assert.equal(a.retryPolicy.maxRetries,0)
+  assert.equal(a.models[0].contextWindow,65536)
+  assert.equal(a.models[0].maxTokens,1234)
+  assert.deepEqual(a.models[0].input,['text','image'])
+  assert.deepEqual(a.models[0].reasoningEfforts,{low:'low',high:'high'})
+  assert.equal(a.models[1].contextWindow,8000)
+  assert.equal(profileFor(two).models[0].contextWindow,12000)
+  assert.equal(two.overrides,undefined)
+  const temperatures=[]
+  const sendModel=transport(one,signal,async()=>{},async(req,init)=>{
+    const body=await new Request(req,init).json()
+    temperatures.push(body.temperature)
+    return new Response()
+  })
+  for (const body of [{model:'m'},{model:'second'},{model:'m',temperature:0.9}]) {
+    await sendModel(one.base+'/chat/completions',{method:'POST',body:JSON.stringify(body)})
+  }
+  assert.deepEqual(temperatures,[0,0.4,0.9])
+  await run('inherit',{id,model:'m'})
+  assert.equal(profileFor(store.state.routes[0]).models[0].contextWindow,12000)
+  assert.equal(store.state.routes[0].options.seconds,65)
+})
+
+test('subagent defaults honor revisions, valid catalog entries, disabled providers and native routes',async()=>{
+  let revision=5
+  let route
+  let pool={enabled:false,choices:[]}
+  const children={
+    read:()=>({revision,route,pool}),
+    write:async(next,expected,nextPool)=>{
+      if(expected!==revision) throw Error('conflict')
+      route=next
+      if (nextPool) pool=nextPool
+      revision++
+    },
+  }
+  const options={models:[{id:'main'},{id:'agent'}]}
+  const {run}=await setup(mockHub(options).send,initial(),children)
+  await run('login',credentials)
+  const {focus:id}=await run('connect',{group:'a'})
+  await run('select',{id,model:'main'})
+  const next={provider:id,model:'agent'}
+  await assert.rejects(run('child',{next:{...next,model:'other'},revision}),{kind:'INPUT'})
+  const status=await run('advanced')
+  assert.equal(status.children.revision,5)
+  await assert.rejects(run('child',{next,revision,pool:{enabled:true,choices:[]}}),{kind:'CHILD_POOL'})
+  await assert.rejects(run('child',{next,revision,pool:{enabled:true,choices:[next,next]}}),{kind:'INPUT'})
+  await assert.rejects(run('child',{next,revision:1,pool:{enabled:true,choices:[next]}}),{kind:'CONFLICT'})
+  await assert.rejects(run('child',{next,revision,pool:{enabled:true,choices:[{...next,model:'other'}]}}),{kind:'INPUT'})
+  const child=await run('child',{next,revision,pool:{enabled:true,choices:[next]}})
+  assert.deepEqual(child.children.pool,{enabled:true,choices:[next]})
+  assert.deepEqual(child.children.route,next)
+  assert.equal(child.selected.model,'main')
+  await assert.rejects(run('child',{revision:5}),/conflict/)
+  assert.deepEqual(route,next)
+  options.models=[{id:'main'}]
+  await run('refresh',{id})
+  assert.equal(route,undefined)
+  assert.deepEqual(pool,{enabled:false,choices:[]})
+  const main={provider:id,model:'main'}
+  await run('child',{next:main,revision,pool:{enabled:true,choices:[main]}})
+  const foreign={provider:'native',model:'untouched'}
+  pool.choices.push(foreign)
+  await assert.rejects(run('child',{next:main,revision,pool:{enabled:false,choices:[]}}),{kind:'CHILD'})
+  await run('logout')
+  assert.equal(route,undefined)
+  assert.deepEqual(pool,{enabled:true,choices:[foreign]})
+  route={provider:'native',model:'unchanged'}
+  await run('reset')
+  assert.equal(route.provider,'native')
+  const without=await setup(mockHub().send)
+  await assert.rejects(without.run('child',{revision:0}),{kind:'CHILD'})
 })

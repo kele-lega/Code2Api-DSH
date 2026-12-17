@@ -1,30 +1,20 @@
-import { chmodSync, copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 const source = import.meta.dirname
-const artifacts = ['credentials', 'domain', 'http', 'hub', 'index', 'manager', 'providers', 'vault']
-const entries = {
-  installed: [],
-  universal: ['start.cmd', 'start.sh', 'start.command'],
-  win: ['start.cmd'],
-  darwin: ['start.sh', 'start.command'],
-  linux: ['start.sh'],
-}
-
+const artifacts = ['credentials', 'desktop-auth', 'domain', 'http', 'hub', 'index', 'manager', 'providers', 'vault']
 /** Package only named build outputs, never local configuration, test fixtures or a developer's installed modules. */
-export function pack(output, platform = 'universal') {
+export function pack(output) {
   const put = (from, to) => copyFileSync(resolve(source, from), join(output, to))
   mkdirSync(join(output, 'lib'), { recursive: true })
   mkdirSync(join(output, 'public'), { recursive: true })
-  for (const file of ['package.json', 'package-lock.json', 'ready.mjs', ...entries[platform]]) {
-    put('runtime/' + file, file)
-    if (file === 'start.cmd') {
-      const path = join(output, file)
-      writeFileSync(path, readFileSync(path, 'utf8').replace(/\r?\n/g, '\r\n'))
-    } else if (file.startsWith('start.')) chmodSync(join(output, file), 0o755)
-  }
+  mkdirSync(join(output, 'installers'), { recursive: true })
+  mkdirSync(join(output, 'ui/lib'), { recursive: true })
+  for (const file of ['installers/icon.svg', 'ui/package.json', 'ui/lib/index.js', 'ui/lib/client.js']) put(file, file)
+  put('../packages/api/session-controller/lib/index.js', 'lib/session-controller.js')
+  for (const file of ['package.json','package-lock.json']) put('runtime/' + file, file)
   for (const name of artifacts) put('lib/' + name + '.js', 'lib/' + name + '.js')
-  for (const file of ['public/panel.js', 'public/panel.css', 'start.mjs', 'web.patch.yml']) put(file, file)
+  for (const file of ['public/panel.css', 'desktop.mjs', 'start.mjs', 'web.patch.yml']) put(file, file)
   for (const file of ['LICENSE', 'BRAND_GUIDELINES.md', 'BRAND_GUIDELINES.zh.md', 'THIRD_PARTY_NOTICES.md', 'SAFETY.md', 'SAFETY.zh.md']) {
     put('../' + file, file)
   }
@@ -34,6 +24,7 @@ export function pack(output, platform = 'universal') {
     writeFileSync(join(output, 'UserGuide' + suffix), readme.replaceAll('](README.', '](UserGuide.'))
   }
   for (const [consumer, provider, upstream, filename] of [
+    ['desktop-auth', 'dsh-host-authentication-desktop', 'host/authentication-desktop', 'desktop-auth-provider'],
     ['providers', 'dsh-llm-pi-ai', 'llm/llm-pi-ai', 'adapter'],
     ['credentials', 'dsh-credentials-local', 'credentials/credentials-local', 'local'],
   ]) {

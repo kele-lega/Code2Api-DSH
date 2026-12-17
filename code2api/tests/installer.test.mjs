@@ -73,14 +73,14 @@ test('installed app icons use valid resource headers and sizes', async t => {
 test('launcher reports common failures without exposing paths or logs in the GUI', async t => {
   const root = disposable(t)
   const app = join(root, 'desktop.mjs')
-  copyFileSync(new URL('../installers/desktop.mjs', import.meta.url), app)
+  copyFileSync(new URL('../desktop.mjs', import.meta.url), app)
   copyFileSync(new URL('../start.mjs', import.meta.url), join(root, 'start.mjs'))
   for (const [port, expected] of [['invalid', 78], ['0', 72], ['0', 73]]) {
     if (expected === 73) writeFileSync(join(root, 'occupied'), 'not a directory')
     const home = expected === 73 ? join(root, 'occupied') : root
     const child = spawn(process.execPath, [app, '--managed'], {
-      env:{ ...process.env, HOME:home, USERPROFILE:home, CODE2API_PORT:port, CODE2API_HOME:join(root, 'profile') },
-      stdio:'pipe', timeout:10000, killSignal:'SIGKILL', windowsHide:true,
+      env:{ ...process.env, HOME:home, USERPROFILE:home, CODE2API_PORT:port, CODE2API_HOME:home },
+      stdio:['pipe', 'pipe', 'pipe', 'ipc'], timeout:10000, killSignal:'SIGKILL', windowsHide:true,
     })
     let output = '', error = ''
     child.stdout.on('data', bytes => { output += bytes })
@@ -95,7 +95,7 @@ test('launcher reports common failures without exposing paths or logs in the GUI
 for (const shutdown of ['close', 'message']) {
   test('native launcher keeps CLI arguments and stops on pipe ' + shutdown, { timeout:15000 }, async t => {
     const root = disposable(t)
-    copyFileSync(new URL('../installers/desktop.mjs', import.meta.url), join(root, 'desktop.mjs'))
+    copyFileSync(new URL('../desktop.mjs', import.meta.url), join(root, 'desktop.mjs'))
     writeFileSync(join(root, 'start.mjs'), `
       import { delimiter } from 'node:path'
       const timer = setInterval(() => {}, 60000)
@@ -104,8 +104,8 @@ for (const shutdown of ['close', 'message']) {
     `)
     const args = ['--patch', join(root, 'temporary.yml')]
     const child = spawn(process.execPath, ['desktop.mjs', '--managed', ...args], {
-      cwd:root, env:{ ...process.env, HOME:root, USERPROFILE:root },
-      stdio:['pipe', 'pipe', 'inherit'], windowsHide:true,
+      cwd:root, env:{ ...process.env, HOME:root, USERPROFILE:root, CODE2API_HOME:root },
+      stdio:['pipe', 'pipe', 'inherit', 'ipc'], windowsHide:true,
     })
     const lines = createInterface({ input:child.stdout })
     const exited = once(child, 'exit')

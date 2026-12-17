@@ -9,14 +9,17 @@ export const errors = {
   AUTH: '认证失败。请核对账号、验证码或密钥，必要时重新登录。',
   EXPIRED: '登录已失效，请重新登录 Code2Api。',
   VERIFY: '需要网站验证。请在工作台核对登录方式，或使用个人密钥添加第三方渠道。',
-  DENIED: '没有访问权限。请核对号池、模型授权和余额。',
+  DENIED: '没有访问权限。请核对分组、模型授权和余额。',
   RATE: '请求过多。请等待现有任务结束或按服务商的限流时间稍后重试。',
   TIMEOUT: '连接超时。请检查网络或在高级设置提高超时时间。',
   NETWORK: '无法连接。请检查网络、证书和服务地址。',
   SERVER: '服务暂时不可用，请稍后重试。',
   FORMAT: '服务返回的数据不符合接口格式，请核对地址与协议。',
   EMPTY: '没有可用的对话模型。请检查模型授权，或手动指定模型。',
-  POOL: '当前没有可用的号池，请在成员工作台检查授权。',
+  POOL: '当前没有可用的分组，请在成员工作台检查授权。',
+  LIMIT: '最大输出需要小于上下文窗口，请为提示词和工具结果留出空间。',
+  CHILD_POOL: '启用子模型池时，请至少勾选一个可用模型。',
+  CHILD: '子代理模型未保存。请重新打开高级设置，检查模型和分组是否可用。',
   CREATE: '未能确认个人密钥。请检查工作台的密钥数量和状态，再重试。',
   CONFLICT: '其他窗口已更新设置，请刷新后重试。',
   VAULT: '无法打开安全存储。请解锁系统钥匙串或检查数据文件，凭证不会写入明文文件。',
@@ -43,6 +46,7 @@ export const modelId = z.string().trim().min(1).max(220).regex(/^[^\s\p{Cc}\p{Cf
 export const secret = z.string().trim().min(1).max(8192).regex(/^[!-~]+$/)
 export const model = z.object({
   id: modelId, context: z.int().positive().max(100_000_000).optional(),
+  outputLimit: z.int().positive().max(100_000_000).optional(),
   image: z.boolean().optional(), tools: z.boolean().optional(), streaming: z.boolean().optional(),
   reasoning: z.array(z.enum(['minimal','low','medium','high','xhigh'])).optional(),
 })
@@ -56,6 +60,9 @@ export const tuning = z.object({
   image: z.boolean().optional(),
   reasoning: z.array(z.enum(['low','medium','high','xhigh','minimal'])).optional(),
 })
+export const modelTuning = tuning.omit({ seconds: true, retries: true })
+const override = z.object({ model: modelId, values: modelTuning })
+
 export const endpoint = z.object({
   base: z.string().max(1024), protocol,
 })
@@ -71,6 +78,7 @@ export function normalize(input: z.infer<typeof endpoint>) {
 export const route = endpoint.extend({
   id: z.string().regex(/^c2a-[a-f0-9]{24}$/), name: label, key: secret,
   models: z.array(model).min(1).max(4096), options: tuning,
+  overrides: z.array(override).max(4096).optional(),
   hub: z.object({ user: z.int().positive(), group: label, token: z.int().positive() }).optional(),
 }).refine(r => !r.hub || (r.base === API && r.protocol === 'openai-responses'))
 export type Route = z.infer<typeof route>
@@ -80,10 +88,12 @@ export const session = z.object({
 export type Session = z.infer<typeof session>
 export const saved = z.object({
   version: z.literal(1), device: z.string().regex(/^[a-f0-9]{12}$/),
+  // No token, username or route ID survives logout here. The digest is local to this installation and group.
+  preferences: z.array(z.object({ owner: z.string().regex(/^[a-f0-9]{64}$/), model: modelId })).max(64).optional(),
   session: session.optional(), routes: z.array(route).max(64), skip: z.boolean(),
 }).refine(s => s.routes.every(r => !r.hub || r.hub.user === s.session?.user))
 export type State = z.infer<typeof saved>
 export function publicRoute(r: Route) {
   const { id, name, protocol, base, models, options } = r
-  return { id, name, protocol, base, models, options, group: r.hub?.group }
+  return { id, name, protocol, base, models, options, overrides: r.overrides, group: r.hub?.group }
 }

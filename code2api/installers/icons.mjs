@@ -37,8 +37,8 @@ export async function icons(out, os) {
   const svg = readFileSync(new URL('./icon.svg', import.meta.url))
   const frame = size => sharp(svg).resize(size, size).ensureAlpha()
   const png = size => frame(size).png().toBuffer()
+  writeFileSync(join(out, 'mark.png'), await png(128))
   if (os === 'win') {
-    writeFileSync(join(out, 'mark.png'), await png(128))
     const sizes = [16, 32, 48, 64, 256]
     const header = Buffer.alloc(6 + 16 * sizes.length)
     header.writeUInt16LE(1, 2)

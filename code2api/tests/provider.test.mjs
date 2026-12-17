@@ -42,23 +42,30 @@ for (const [protocol,events,path] of [
   assert.equal(server.requests.length,1)
 })
 
-for (const action of ['remove','cancel']) test(action + ' disconnects a waiting SSE request without replay', {timeout:10000}, async t=>{
+for (const action of ['remove','cancel','rotate']) test(action + ' disconnects a waiting SSE request without replay', {timeout:10000}, async t=>{
   const server=await mockServer([{holdOpen:true,events:[textEvents[0]]}])
   const ctx=new Context()
   await ctx.plugin(LlmRuntime)
   const providers=new Providers(ctx,async()=>{})
   t.after(async()=>{providers.dispose();await ctx.fiber.dispose();await closeMockServers()})
-  providers.replace([{id:'c2a-abort',name:'local',protocol:'openai-completions',base:server.url,
-    key:'sk-fixture',models:[{id:'m'}],options:{seconds:30,retries:0}}])
+  const channel={id:'c2a-abort',name:'local',protocol:'openai-completions',base:server.url,
+    key:'sk-fixture',models:[{id:'m'}],options:{seconds:30,retries:0}}
+  providers.replace([channel])
   const controller=new AbortController()
   const stream=assemble(ctx,{signal:controller.signal,provider:'c2a-abort',model:'m',messages:[createUserMessage({
     content:[{type:'text',text:'hi'}],source:{kind:'model',provider:'test',model:'m'},
   })]})
 
   await server.requestReceived
+  let closed=false
+  void server.responseClosed.then(()=>{closed=true})
+  providers.replace([{...channel,options:{seconds:25,retries:1},overrides:[{model:'m',values:{temperature:0.25}}]}])
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(closed,false)
   if (action === 'remove') providers.replace([])
+  else if (action === 'rotate') providers.replace([{...channel,key:'new-fixture'}])
   else controller.abort()
   const [result]=await Promise.all([stream,server.responseClosed])
-  assert.equal(result.finish.kind,action === 'remove' ? 'error' : 'aborted')
+  assert.equal(result.finish.kind,action === 'cancel' ? 'aborted' : 'error')
   assert.equal(server.requests.length,1)
 })

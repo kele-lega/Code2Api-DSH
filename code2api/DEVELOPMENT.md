@@ -1,10 +1,10 @@
 # Developing Code2Api DSH
 
-See [the Chinese development guide](DEVELOPMENT.zh.md) for the API contract, privacy boundaries and upgrade checklist. The extension targets DeepSeek Harness 0.3.0-rc.3. Native Web, CLI and desktop launch commands remain available.
+## Run a development build
 
-## Local build
+This branch is based on [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) `0.3.0-rc.3`. Preserve its MIT license, attribution, brand guidelines, third-party notices and safety notes. The custom entry launches a standalone Electron app. The CLI and upstream development entries remain available separately.
 
-Use Node.js 24.24.0 and pnpm 11.28.5. Run these commands from the repository root.
+Run these commands from the repository root with Node.js 24.24.0 and pnpm 11.28.5. See the [upstream build instructions](../README.md#run) for native tooling. First launch downloads the platform build of Electron.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -12,32 +12,103 @@ pnpm run build:code2api
 pnpm run code2api
 ```
 
-Set `CODE2API_HOME` for a separate test profile. Set `CODE2API_PORT=0` to let the OS allocate a loopback port. Launching with `--no-open` prints a private browser entry URL. Keep it out of logs.
+After changing only the custom plugins, run `pnpm --dir code2api run build` and restart. Use `CODE2API_HOME` to select an isolated test directory. The default workspace root is `Code2Api Projects` under your home directory. With a custom home the root moves under that directory.
 
-## Integration boundaries
+## Components and execution flow
 
-- `start.mjs` mounts the additional Cordis plugins from `web.patch.yml`. The panel uses the existing Web login, checks the caller's origin and host, and keeps the browser separate from the persistent credentials.
-- `src/manager.ts` serializes changes to the signed-in member, pool and providers. `src/hub.ts` uses the documented member login, 2FA and rotating refresh session. Personal model keys are scoped to the signed-in member, installation and pool.
-- `src/providers.ts` discovers catalogs and registers independent pi-ai profiles. Fetch verifies the final destination before attaching the key. Credentials from the shell and other providers are excluded. Use SSE for these profiles. A transport that bypasses Fetch would bypass that check.
-- `src/vault.ts` and `src/credentials.ts` protect separate channel and native settings files with keys backed by the platform credential store. Check the two small extension points in llm-pi-ai and credentials-local whenever you update upstream.
-- Configure the system prompt, tools, permissions, plugins and conversation management using the original Web profile. See [model configuration](../docs/user/guide/providers.md) and [the configuration catalog](../docs/config-catalog.md).
+| Location | Responsibility |
+| --- | --- |
+| `desktop/main.mjs` and `desktop/policy.mjs` | Single instance, windows, process lifetime, navigation and authorization. Renderers use sandboxing and context isolation with Node integration disabled. External HTTPS links use separate temporary sessions |
+| `desktop.mjs`, `start.mjs` and `web.patch.yml` | Run the upstream Host on 127.0.0.1 via the bundled Node. `CODE2API_PORT` defaults to 0 for OS allocation. Configure Chinese, read-only permissions and secure storage. Disable the upstream account flow, browser launch and URL output |
+| `src/desktop-auth.ts` and `src/index.ts` | Generate a per-launch random credential, register the upstream desktop authentication plugin and signal readiness over private IPC. The main process attaches authentication only to the owning workbench and its assigned origin. Management requests also check origin, host, method, content type, headers and a 32 KiB size limit |
+| `ui/src/client`, `public/panel.js` and `panel.css` | Register sidebar, composer, model menu and settings slots. Shadow DOM isolates dialog styles. Language follows native settings. Provider snapshots omit stored keys |
+| `src/domain.ts` and `manager.ts` | Validate commands and state with Zod. Serialize account, provider, refresh, default model, subagent, reset and revocation operations |
+| `src/hub.ts` and `http.ts` | Fixed-origin member API, session rotation, personal keys and usage with timeouts, cancellation, backoff, response limits and classified errors |
+| `src/providers.ts` | Parse catalogs, construct an independent PiAiAdapter, register random provider IDs with ctx.llm and authenticate requests after checking the destination |
+| `src/vault.ts` and `credentials.ts` | OS key storage, separate encrypted documents, file locking, digest checks and atomic replacement |
+| `runtime/`, `pack.mjs` and `installers/` | Stage listed outputs only, lock npm runtime dependencies, verify Node and Electron archives, and prepare ASAR, icons and installers |
+
+Upstream changes are limited to these extension points. The agent loop, compaction, tools, terminal, approvals, sessions and plugins retain their native implementations.
+
+- `packages/llm/llm-pi-ai/src/adapter.ts` adds optional profile snapshots and per-provider Fetch resolution. Without configuration, upstream transport stays unchanged.
+- `packages/credentials/credentials-local/src/index.ts` adds encoding and decoding hooks around atomic writes and reads. The default preserves the original bytes. The custom subclass uses a separate file so existing upstream users need no credential migration.
+- `saveSessionModelAsDefault` in `packages/api/session-controller` stays enabled by default. Only the custom edition disables it so a session switch leaves the default for new chats intact.
+
+## Relay protocol
+
+The member integration follows the Code2Api member and production guides, the service's `docs/authentication.md`, `router/api-router.go`, `controller/user.go`, `controller/auth_session.go`, `controller/hub.go`, `controller/token.go` and its model listing. The member origin is fixed at `https://api.kelelega.top`. Member and inference operations use different credentials.
+
+| Operation | Endpoints and checks |
+| --- | --- |
+| Preflight | GET `/api/status` and GET `/api/user/login/encryption-key`. A required web challenge stops password login |
+| Sign-in | POST `/api/user/login` over HTTPS. Where required, use the returned public key and kid with RSA-OAEP or hybrid encryption for long passwords |
+| Second factor | POST `/api/user/login/verify` with a short-lived flow_token and 2fa. Accounts requiring web verification or a passkey can use a personal key |
+| Refresh and sign-out | POST `/api/user/auth/refresh` and `/api/user/auth/logout`. Only these requests carry the hub_new_api_refresh cookie and X-Auth-Session. Check member and session IDs across rotation |
+| Member summary | GET `/api/hub/self/overview`. Verify member identity and read daily usage, balance, limits and authorized active groups. Use quota_per_unit for USD. Mark limited results as partial |
+| Personal key | GET `/api/token/search` for this installation and group. After explicit group confirmation, create a missing key with POST `/api/token/`. Search again and check owner, group, status, expiry and remaining quota before POST `/api/token/{id}/key` |
+| Catalog and inference | GET `/v1/models` and POST `/v1/responses`. agentDefaultModel stores the default for new chats. Active conversations use upstream session selection |
+
+The service issues member sessions. The desktop uses passwords and authenticator codes. It assumes no separate desktop OAuth or device grant. Access tokens live only in memory and refresh tickets rotate. No shared key is bundled. Newly created personal keys draw on account quota with no independent limit or expiry. They cannot query user credit. After an ambiguous creation response, only search again. Duplicate names or inconsistent ownership block key retrieval. Sign-out removes the local member and its providers before attempting revocation. The member manages server-side keys separately.
+
+## Secure storage and request boundaries
+
+`CODE2API_HOME` defaults to `~/.code2api-harness`. Give tests a separate directory. Avoid sharing a directory between running instances. The credential service is `Code2Api Harness` and the account is SHA-256 of the absolute channels.v1 path. Ciphertext depends on both OS user and path. Copying the file alone cannot transfer a login.
+
+- The OS stores a random 32-byte master key. AES-256-GCM protects provider addresses, protocols, credentials, member sessions and a device ID in `code2api/channels.v1`. Native credentials use a separately derived key and `code2api/native.v1`. Missing keys and corrupt ciphertext fail closed.
+- Upstream withFileLock guards reads and writes. Before replacing the file, compare its ciphertext digest with the last read to reject concurrent changes. Reset preserves native settings and conversations.
+- Only HTTPS and loopback HTTP endpoints are allowed. A changed endpoint or protocol requires a new provider ID and a freshly supplied key. The adapter disables environment-key fallback, removes incoming authentication and cookies, adds protocol-specific credentials and refuses redirects. Management errors are classified. Inference HTTP errors omit raw gateway error bodies.
+- Authorized local processes and plugins have user-level privileges. Review temporary debugging data, project paths, model content and tool output before sharing diagnostics. Never log API keys, passwords, cookies, one-time codes or authentication payloads.
+
+## Models, throttling and extensions
+
+OpenAI Chat Completions and Responses expect a base URL including a version prefix such as `/v1`. Anthropic Messages normalizes a trailing `/v1` and uses x-api-key. DeepSeek and OpenRouter have their own presets. The catalog filters for conversational models and reads context_length, context_window, max_input_tokens, capabilities, architecture and supported_parameters. Undeclared capabilities remain unknown. A manual model ID can bypass catalog discovery.
+
+The context budget uses overrides and catalog metadata first. Fallbacks are 262144 tokens for member providers and 32768 for others with an 8192 default output budget. These client settings guide compaction and generation. Lower them if the service has tighter limits. The service reports account usage. Per-turn accounting uses native stream events and aggregation.
+
+- Discovery latency covers catalog requests and parsing. Metadata defaults to 20 seconds. Discovery uses the provider timeout capped at 60 seconds. Responses are limited to 8 MiB. Eligible GET requests honor Retry-After or exponential backoff on 429 and transient failures. Long waits surface as errors. Sign-in, refresh and key creation never replay automatically.
+- Inference uses SSE with native tool argument handling, usage, reasoning, timeouts, retries and cancellation. Key changes and removal abort old connections. Tuning alone preserves existing streams. Custom providers disable WebSocket inference because it would bypass Fetch validation.
+- To add a compatible provider, verify its documentation before adding a name, base URL and protocol in panel.js presets. A new protocol also needs domain.ts and providers.ts support for paths, catalog parsing, authentication and capabilities. Test separate targets, redirects, cancellation, tools, streams and usage with synthetic keys.
+
+## Advanced settings
+
+Preferences use a digest derived from the installation, member and group. Sign-out removes the member session and providers, retaining up to 64 digest-to-model-ID preferences. Reset clears these entries. Reconnection checks model availability. Sign-out also captures an existing selection from an earlier version.
+
+- Each provider's `options` contains connection settings and model defaults. `overrides` stores independent parameter sets by model ID. Saving a model stores the complete set, with blanks using automatic values. Restoring provider defaults removes the override. An explicit temperature fills requests only when they omit temperature.
+- The panel reports advertised context and output capacities separately. The input budget subtracts the specified output size from a known window. This input includes system instructions, history, tools and files. An advertised output capacity alone never sets request size.
+- The subagent controls use `ctx.settings.describe` and `ctx.settings.mutate` with the `subagent-model-selection-settings` namespace and revision checks. `defaultModel` applies only to new independent tasks with no explicit model. Forks follow the original session. When `enabled` is on, the agent may choose from `allowedModels`. The custom panel supports up to 64 entries. Mixed pools containing native providers stay under native settings. Provider removal and catalog refresh prune invalid custom references.
+- Subagents can use different providers. Assigned prompts, context and tool output may go to another service. Verify actual routing and corresponding usage when testing.
+
+See [provider settings](../docs/user/guide/providers.md), [plugin market](../docs/user/guide/plugin-market.md), [configuration catalog](../docs/config-catalog.md) and [session controls](../docs/user/session-control.md). Native compaction-basic and tool-result trimming handle context. Check logs and traces for sensitive data before sharing.
+
+The first launch initializes `profiles/web/cordis.patch.yml`. Quit the app before editing. Upstream replaces the entire config for a row ID. Check `packages/bundle/base/cordis.patch.yml` and `packages/bundle/web-app/cordis.patch.yml` first. Merge this example system prompt row alongside existing locale and workspace settings, using a consistent YAML list or JSON array.
+
+```yaml
+- id: system-prompt
+  config:
+    personaPrefix: >-
+      You are a coding assistant using {{model}}. Check project conventions before editing and report verification results.
+```
 
 ## Tests and release
 
 ```sh
 pnpm run test:code2api
-pnpm --dir code2api exec playwright install chromium
-pnpm run test:code2api:browser
+pnpm run test:code2api:desktop
 node code2api/tests/platforms.mjs
-pnpm run pack:code2api
-pnpm run release:code2api --preview
+pnpm exec vitest run packages/credentials/credentials-local/tests packages/llm/llm-pi-ai/tests packages/llm/llm-retry/tests packages/core/agent-default-model/tests packages/api/session-controller/tests/session-models.host.spec.ts
+pnpm run typecheck
+pnpm run lint
+pnpm run hygiene
+pnpm run doc-sync
 ```
 
-The browser test uses a temporary profile and a local SSE fixture. It checks authentication, model selection and the real Agent's read tool. The platform check resolves six npm dependency sets. Test actual launches on each desktop OS separately.
+The desktop test needs a graphical session and OS credential storage. It uses a temporary directory, isolated credential entry and loopback debugging connection, then cleans up. It exercises desktop authentication, provider setup, validation, streamed tool calls, independent subagents, session switching and restart. Use `node code2api/tests/desktop.mjs --installed "/path/to/executable"` to exercise an installed binary. `--emulated` allows longer waits. Normal launches require no debugging port.
+
+Test models return fixed responses only during tests. Platform checks resolve dependencies for six targets. Before release, verify password encryption, one-time codes, refresh rotation, revocation, credit, default group, first selection and repeat login in an isolated member environment. Exercise installation, upgrade, startup and removal on target systems. Exclude personal credentials and test databases.
 
 ## System installers
 
-After the source build and tests, select an OS and CPU. Run one of the following commands on a host with the corresponding packaging tools. Both `x64` and `arm64` are available for each target. Reserve at least 3 GB per target. Keep the workbench version, runtime version and npm lockfile version in sync.
+Prepare Bash, Git, curl, npm, tar, unzip and development dependencies on macOS or Linux. Build from source first. Choose the platform and either `x64` or `arm64`.
 
 ```sh
 pnpm run installer:code2api --target darwin-arm64
@@ -45,14 +116,12 @@ pnpm run installer:code2api --target linux-x64
 pnpm run installer:code2api --target win-x64
 ```
 
-Use a macOS or Linux workspace with Bash, curl, npm, tar, unzip and the workspace version of sharp. Build macOS packages on a Mac with the Xcode command line tools, Swift, AppKit, codesign, pkgbuild and productbuild. Install dpkg-dev, desktop-file-utils and xz-utils on Debian or Ubuntu for DEB. Cross-build Windows on Debian or Ubuntu with nsis, mono-mcs, libmono-system-windows-forms4.0-cil and libmono-system-drawing4.0-cil.
+- On macOS install the Xcode command line tools, ditto, plutil, codesign, pkgbuild and productbuild. Builds use ad hoc signing. Trusted distribution also requires appropriate developer certificates, package signing and notarization.
+- On Linux use dpkg-deb and GNU coreutils. The installed Chromium sandbox helper must be root-owned with mode 4755. Run desktop tests as an ordinary user.
+- Build Windows installers on Linux with NSIS 3.11. x64 uses amd64-unicode. The ARM64 installer uses a compatible stub and installs native ARM64 binaries. Use `/S` for silent installation. A publisher can sign the installer separately.
 
-The default output is `dist/installers`. Set `--out DIR` to change it. A full build writes one installer with its SHA-256 and refuses to replace an existing output. The optional `--cache DIR` selects unmodified Node.js distributions verified against the portable launcher's pins. The builder checks the npm sources and integrity values, runs `npm ci --ignore-scripts` for the target, prepares native PTY helpers and Windows command shims and checks symlinks. Installation requires no npm step.
+`installer:code2api` writes an installer and its SHA-256 to `dist/installers`. Choose another directory with `--out DIR`. Use `--cache DIR` for local Node and Electron archives. npm dependencies still require a populated cache or network. Pins come from `runtime/node.json` and the locked Electron package's checksums.json. npm uses the target platform and CPU with installation scripts disabled. `pack:code2api` only stages Host files.
 
-To split the build across machines, add `--prepare-only`, transfer the target directory keeping symlinks and permissions, then run `bash package.sh` there. Read the filename in `asset.txt` and compute the hash independently. Publish only the final installers and checksum manifest. Protect signing credentials separately. A macOS ad hoc signature checks integrity locally. Developer ID signing, notarization and Windows publisher signing are separate release steps when signing credentials are available.
+For a split build, add `--prepare-only` and transfer the target directory preserving permissions and symlinks. Run `bash package.sh` inside that directory on the packaging host. Collect the installers in one new directory, check versions and generate `SHA256SUMS.txt`.
 
-The WinForms and AppKit launchers communicate over private pipes. Closing the input pipe stops the local service. NSIS supports `/S` for silent installation. Linux runs in the foreground. Run `node code2api/tests/browser.mjs RUNTIME --installed` against the installed Windows `program` directory, macOS `Code2Api DSH.app/Contents/Resources/runtime` or `/` on Linux. Override `CODE2API_TEST_CHROMIUM` for a local browser binary and use `--emulated` for slower emulators. Check the native windows, credential store, shortcuts, upgrades, removal and preservation of user data separately. Publish from a tagged commit and verify the six hashes before upload and after download.
-
-## Portable archives
-
-On a clean commit, run `pnpm run release:code2api` on macOS or Linux with Git, curl, zip, unzip and tar installed. The builder can use a local directory of unmodified Node archives via `--cache`. Specify an unused directory with `--out`. It validates launcher pins, produces six platform packages plus the universal bootstrap and exports the source from the same Git commit. The Node archives include their upstream licenses. Verify `SHA256SUMS.txt` locally and again after downloading the release. Portable archives require internet access for npm dependencies on first launch.
+For one target, run `pnpm run release:code2api --target darwin-arm64 --out dist/release-mac-arm64` on a clean Git commit. Omitting the target builds all six in sequence and requires every packaging tool on one host. Use `--preview` for a local trial. The script refuses existing destinations and publishes the directory atomically after success. Push the matching commit and tag, attach installers and checksums to the GitHub release, then download and verify each asset.

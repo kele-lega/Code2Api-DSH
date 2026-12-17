@@ -14,6 +14,9 @@
     "types": ["node"]
   },
   "include": [
+    "code2api/ui/src/**/*.ts",
+    "code2api/ui/src/**/*.tsx",
+    "code2api/public/*.d.ts",
     // The native/renderer keyboard fixture imports only these Cordis-free Desktop modules.
     "apps/desktop/tests/keyboard.spec.ts",
     "apps/desktop/src/keyboard.ts",
