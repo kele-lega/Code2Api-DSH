@@ -323,7 +323,7 @@ export function mountPanel(locale, setLocale) {
         ? t('扣除最大输出后，输入预算约为 ','Estimated input budget after reserving maximum output · ') + count(context - output) + ' tokens'
         : t('最大输出应小于上下文窗口。','Keep maximum output below the context window.')
     }
-    if (m.outputLimit && output > m.outputLimit) tip = t('设置值超出服务声明的输出上限，请核对。','Check the output size. It exceeds the advertised limit.')
+    if ((!context || output < context) && m.outputLimit && output > m.outputLimit) tip = t('设置值超出服务声明的输出上限，请核对。','Check the output size. It exceeds the advertised limit.')
     info.textContent = limits.length ? t('服务声明 · ','Provider reports · ') + limits.join(' · ') + '\n' + tip : tip
   }
   function capabilities() {
@@ -550,6 +550,7 @@ export function mountPanel(locale, setLocale) {
       for (const row of root.querySelectorAll('.pool-list label')) row.hidden = !row.textContent.toLowerCase().includes(term)
       return
     }
+    if ($('#alert').textContent) message('')
     if (view === 'advanced' && !['advancedRoute','advancedModel'].includes(e.target.name)) dirty = true
     if (['base','protocol'].includes(e.target.name)) e.target.form.elements.key.value = ''
     if ($('#probe-result')) $('#probe-result').textContent = ''
