@@ -1,0 +1,133 @@
+import { spawn } from 'node:child_process'
+import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import { copyFileSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { createInterface } from 'node:readline'
+import test from 'node:test'
+import { artifact, checkLock } from '../installers/build.mjs'
+import { icons } from '../installers/icons.mjs'
+
+const json = file => JSON.parse(readFileSync(new URL('../' + file, import.meta.url), 'utf8'))
+const { version } = json('package.json')
+
+function disposable(t) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'c2a installer ')))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  return root
+}
+
+test('installer names unambiguously select OS and CPU', () => {
+  for (const [target, filename] of Object.entries({
+    'win-x64': 'Windows-x64.exe', 'win-arm64': 'Windows-arm64.exe',
+    'darwin-x64': 'macOS-x64.pkg', 'darwin-arm64': 'macOS-arm64.pkg',
+    'linux-x64': 'Linux-amd64.deb', 'linux-arm64': 'Linux-arm64.deb',
+  })) {
+    assert.equal(artifact(target).asset, 'Code2Api-DSH-' + version + '-' + filename)
+  }
+  for (const id of [undefined, 'win-ia32', '../linux-x64', 'linux-amd64']) {
+    assert.throws(() => artifact(id), /Use one of/)
+  }
+})
+
+test('offline build requires the release version and a pinned npm graph', () => {
+  const lock = json('runtime/package-lock.json')
+  assert.equal(json('runtime/package.json').version, version)
+  checkLock(lock, version)
+  assert.throws(() => checkLock(lock, version + '.1'), /version/)
+  assert.throws(() => checkLock({ ...lock, version:'unexpected' }, version), /version/)
+  const name = 'node_modules/zod'
+  const valid = lock.packages[name]
+  for (const invalid of [
+    { integrity:undefined }, { integrity:'sha512-invalid' },
+    { resolved:'https://registry.npmjs.org.example.org/module' }, { resolved:'file:./local' },
+  ]) {
+    lock.packages[name] = { ...valid, ...invalid }
+    assert.throws(() => checkLock(lock, version), /Unpinned dependency/)
+  }
+})
+
+test('installed app icons use valid resource headers and sizes', async t => {
+  const out = disposable(t)
+  for (const id of ['win', 'darwin', 'linux']) await icons(out, id)
+  const ico = readFileSync(join(out, 'app.ico'))
+  assert.equal(ico.readUInt16LE(2), 1)
+  assert.equal(ico.readUInt16LE(4), 5)
+  for (let i = 0; i < 5; i++) {
+    const index = 6 + i * 16
+    const end = ico.readUInt32LE(index + 8) + ico.readUInt32LE(index + 12)
+    assert.equal(end, i === 4 ? ico.length : ico.readUInt32LE(index + 28))
+  }
+  const icns = readFileSync(join(out, 'app.icns'))
+  assert.equal(icns.toString('ascii', 0, 4), 'icns')
+  assert.equal(icns.readUInt32BE(4), icns.length)
+  for (const [name, width] of [['mark.png', 128], ['code2api-dsh.png', 256]]) {
+    const png = readFileSync(join(out, name))
+    assert.equal(png.readUInt32BE(0), 0x89504e47)
+    assert.equal(png.readUInt32BE(16), width)
+    assert.equal(png.readUInt32BE(20), width)
+  }
+})
+
+test('launcher reports common failures without exposing paths or logs in the GUI', async t => {
+  const root = disposable(t)
+  const app = join(root, 'desktop.mjs')
+  copyFileSync(new URL('../installers/desktop.mjs', import.meta.url), app)
+  copyFileSync(new URL('../start.mjs', import.meta.url), join(root, 'start.mjs'))
+  for (const [port, expected] of [['invalid', 78], ['0', 72], ['0', 73]]) {
+    if (expected === 73) writeFileSync(join(root, 'occupied'), 'not a directory')
+    const home = expected === 73 ? join(root, 'occupied') : root
+    const child = spawn(process.execPath, [app, '--managed'], {
+      env:{ ...process.env, HOME:home, USERPROFILE:home, CODE2API_PORT:port, CODE2API_HOME:join(root, 'profile') },
+      stdio:'pipe', timeout:10000, killSignal:'SIGKILL', windowsHide:true,
+    })
+    let output = '', error = ''
+    child.stdout.on('data', bytes => { output += bytes })
+    child.stderr.on('data', bytes => { error += bytes })
+    const [code] = await once(child, 'close')
+    assert.equal(code, expected)
+    assert.equal(output, '')
+    assert.ok(!error.includes(root))
+  }
+})
+
+for (const shutdown of ['close', 'message']) {
+  test('native launcher keeps CLI arguments and stops on pipe ' + shutdown, { timeout:15000 }, async t => {
+    const root = disposable(t)
+    copyFileSync(new URL('../installers/desktop.mjs', import.meta.url), join(root, 'desktop.mjs'))
+    writeFileSync(join(root, 'start.mjs'), `
+      import { delimiter } from 'node:path'
+      const timer = setInterval(() => {}, 60000)
+      process.once('SIGTERM', () => { clearInterval(timer); process.exit(0) })
+      console.log(JSON.stringify({ argv:process.argv.slice(2), cwd:process.cwd(), bin:process.env.PATH.split(delimiter)[0] }))
+    `)
+    const args = ['--patch', join(root, 'temporary.yml')]
+    const child = spawn(process.execPath, ['desktop.mjs', '--managed', ...args], {
+      cwd:root, env:{ ...process.env, HOME:root, USERPROFILE:root },
+      stdio:['pipe', 'pipe', 'inherit'], windowsHide:true,
+    })
+    const lines = createInterface({ input:child.stdout })
+    const exited = once(child, 'exit')
+    try {
+      const [line] = await Promise.race([
+        once(lines, 'line'), exited.then(() => { throw Error('Launcher exited before ready') }),
+        once(t.signal, 'abort').then(() => { throw Error('Launcher did not become ready') }),
+      ])
+      assert.deepEqual(JSON.parse(line), {
+        argv:[...args, '--no-open'], cwd:join(root, 'Code2Api Projects'), bin:dirname(process.execPath),
+      })
+      if (shutdown === 'close') child.stdin.end()
+      else child.stdin.write('quit\n')
+      const [code, signal] = await Promise.race([
+        exited, once(t.signal, 'abort').then(() => { throw Error('Launcher did not exit') }),
+      ])
+      assert.equal(signal, null)
+      assert.equal(code, 0)
+    } finally {
+      lines.close()
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+      await exited
+    }
+  })
+}

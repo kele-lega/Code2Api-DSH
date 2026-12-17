@@ -2,7 +2,7 @@
 
 ## 基线与运行方式
 
-本分支基于 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的 `0.3.0-rc.3`。保留 MIT 许可证、原作者署名、品牌规范、第三方声明和安全说明。定制入口使用本机的 `dsh web`。CLI、Electron 和其他原生入口仍按上游方式使用。三端共用 Web 界面，发布目录包含 Windows、macOS 和 Linux 的联网启动器。
+本分支基于 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的 `0.3.0-rc.3`。保留 MIT 许可证、原作者署名、品牌规范、第三方声明和安全说明。定制入口使用本机的 `dsh web`。CLI、Electron 和其他原生入口仍按上游方式使用。三端共用 Web 界面。推荐发布 Windows EXE、macOS PKG 和 Debian DEB 安装包。原有便携版继续保留。
 
 从仓库根目录执行以下命令。开发环境使用 Node.js 24.24.0 和 pnpm 11.28.5。首次从源码构建还需上游原生模块的工具链，见[上游构建说明](../README.zh.md#run)。
 
@@ -26,6 +26,7 @@ pnpm run code2api
 | `src/providers.ts` | 解析模型目录，构建独立的 PiAiAdapter，向 ctx.llm 注册随机渠道 ID，校验最终请求后注入渠道密钥 |
 | `src/vault.ts`、`credentials.ts` | 系统密钥存储、独立加密文档、文件锁、内容摘要校验和原子替换 |
 | `runtime/`、`pack.mjs` | 复制编译产物、启动器和 npm 锁文件，加载固定版本的上游 CLI、Web 和依赖 |
+| `installers/` | 准备各平台的运行时、原生启动窗口、图标及安装脚本，单独打包为系统安装程序 |
 
 代码涉及上游两处扩展。其余 Agent 循环、上下文压缩、工具、终端、审批、会话和插件机制继续使用原实现。
 
@@ -94,16 +95,42 @@ pnpm run doc-sync
 pnpm run pack:code2api
 ```
 
-打包目录为 `dist/Code2Api-DSH`。分发前从干净的构建目录取产物，排除 node_modules 和个人配置。用户收到 ZIP 后运行对应系统的启动器。针对各平台的安装包内置对应 Node.js 原始压缩文件。通用版在首启时下载。启动器核验固定哈希，再用 npm ci 安装锁定版本。若要测试发布包，请在仓库外解压并启动一次，再从仓库运行 `node code2api/tests/browser.mjs ../Code2Api-DSH`。在 macOS 上可用 `node code2api/tests/browser.mjs ../Code2Api-DSH --installer` 测试从启动器到网页的完整流程。使用一次性解压目录，添加 `--rosetta` 可以在已安装 Rosetta 的 Apple 芯片 Mac 上运行 x64 版本。浏览器测试创建独立临时目录、系统密钥和本机 HTTP 测试服务，核对未认证和跨源拒绝、发现模型、选择模型、原生 Agent 读取临时文件、工具结果回传、流式回复和凭证文件。
+便携版打包目录为 `dist/Code2Api-DSH`。分发前从干净的构建目录取产物，排除 node_modules 和个人配置。用户收到 ZIP 后运行对应系统的启动器。针对各平台的安装包内置对应 Node.js 原始压缩文件。通用版在首启时下载。启动器核验固定哈希，再用 npm ci 安装锁定版本。若要测试发布包，请在仓库外解压并启动一次，再从仓库运行 `node code2api/tests/browser.mjs ../Code2Api-DSH`。在 macOS 上可用 `node code2api/tests/browser.mjs ../Code2Api-DSH --installer` 测试从启动器到网页的完整流程。使用一次性解压目录，添加 `--rosetta` 可以在已安装 Rosetta 的 Apple 芯片 Mac 上运行 x64 版本。浏览器测试创建独立临时目录、系统密钥和本机 HTTP 测试服务，核对未认证和跨源拒绝、发现模型、选择模型、原生 Agent 读取临时文件、工具结果回传、流式回复和凭证文件。
 
 已在 macOS ARM64 验证安装和浏览器流程。platforms.mjs 对 Windows、macOS、Linux 的 x64 和 ARM64 分别执行 npm 依赖解析，不能验证系统密钥服务、沙箱、终端程序或桌面交互。发布至其他系统前应在对应桌面复测，尤其是 Windows ACL 和 Linux Secret Service。测试服务仅存在于 tests 中。真实站点已检查公开的状态和登录加密配置。真实成员身份、创建个人密钥、真实推理费用、首 Token 延迟和长时并发负载尚未做线上验收。
 
 升级上游时先核对两处扩展点、Web 插件行 ID、默认模型和鉴权协议。同步 runtime/package.json 的固定版本并在独立目录重新生成 package-lock.json。比较发布包的依赖树，确保共用相同的 Cordis 和 LLM 服务实例，再重新运行以上检查。
 
 
-## 制作分平台 Release
+## 构建系统安装程序
 
-在 macOS 或 Linux 准备 Git、curl、zip、unzip 和 tar。先执行构建和测试。运行 `pnpm run release:code2api --preview` 可在未提交的工作树中试打七种安装包。正式打包时工作树应干净，运行 `pnpm run release:code2api`。版本由 code2api/package.json 决定，必须和 runtime 下的清单及锁文件一致。通过 `--out /新的目录` 指定输出目录。已有发布目录会保留。
+先执行前面的源码构建与测试，确保 `code2api/package.json`、`runtime/package.json` 与锁文件版本一致。以下示例在对应构建机的仓库根目录执行。输出默认为 `dist/installers`。每个目标生成一个安装文件和相应的 `.sha256` 文件，同名文件存在时会停止。每个目标建议预留至少 3 GB 临时空间。
+
+| 构建机 | 所需工具 | `--target` 可选值 |
+| --- | --- | --- |
+| macOS | Xcode 命令行工具、Swift、AppKit、codesign、pkgbuild、productbuild | `darwin-arm64`、`darwin-x64` |
+| Debian / Ubuntu | dpkg-dev、desktop-file-utils、xz-utils | `linux-x64`、`linux-arm64` |
+| Debian / Ubuntu 交叉制作 Windows 安装包 | nsis、mono-mcs、libmono-system-windows-forms4.0-cil、libmono-system-drawing4.0-cil | `win-x64`、`win-arm64` |
+
+```sh
+pnpm run installer:code2api --target darwin-arm64
+pnpm run installer:code2api --target linux-x64
+pnpm run installer:code2api --target win-x64
+```
+
+构建机还需 Bash、curl、npm、tar、unzip 和仓库已锁定的 sharp。`--cache /下载目录` 可复用同名 Node.js 发行文件。脚本对照便携版使用的 SHA-256 校验运行时，核对锁文件来源及完整性字段，使用目标系统和架构执行 `npm ci --ignore-scripts`，补齐 PTY 辅助文件和 Windows 命令包装器，检查关键原生模块和符号链接。安装阶段不再执行 npm。系统安装包会保留上游许可证和声明。
+
+也可以在一台构建机上准备内容，再到另一台机器封装。使用 `pnpm run installer:code2api --target win-arm64 --prepare-only --out /临时输出目录`，将输出下的 `win-arm64` 目录完整复制到具备所需工具的机器，保留文件权限和符号链接。进入该目录执行 `bash package.sh`，按 `asset.txt` 指示的名字取出最终文件。此模式需自行计算校验值。只分发安装包和校验文件，暂存目录内的脚本和测试产物不得随包散发。
+
+**Windows** 由 NSIS 安装到 `%LOCALAPPDATA%\C2ADSH\program`，支持静默参数 `/S`。macOS 安装至 `/Applications/Code2Api DSH.app`。两个原生窗口都用私有管道读取固定格式的本机入口地址，关闭输入管道时服务退出。启动失败时根据退出码提示缺少文件、写入失败、安全存储不可用或端口问题。Linux 的 `/usr/bin/code2api-dsh` 在前台运行 `/opt/code2api-dsh` 中的程序。三个版本都使用用户目录下的独立工作区。更新和卸载前退出工作台，验证项目和加密配置保留。
+
+**验证安装结果时**，Windows 和 macOS 使用 `node code2api/tests/browser.mjs /运行时目录 --installed`。运行时目录分别是 `program` 和 `Code2Api DSH.app/Contents/Resources/runtime`。Linux 安装后运行 `node code2api/tests/browser.mjs / --installed`。可设置 `CODE2API_TEST_CHROMIUM` 指向测试浏览器。用 `--emulated` 调整模拟器中的操作时限。该测试通过安装后的运行时及独立的临时配置启动服务，检查浏览器与 Agent。原生窗口、系统安装与卸载、密钥服务要在对应系统另行验证。
+
+macOS 的本地 ad hoc 签名用于检查文件完整性。若要以可验证的开发者身份分发，需在受保护的签名环境中另做 Windows 发布者签名、macOS Developer ID 签名和公证。签名材料应保存在构建机的安全存储中。汇总最终产物的 SHA-256 到 `SHA256SUMS.txt`，使用同一提交的 Git 标签发布。发布前及回下载后分别运行 `shasum -a 256 -c SHA256SUMS.txt`。
+
+## 构建便携版 Release
+
+在 macOS 或 Linux 准备 Git、curl、zip、unzip 和 tar。先执行构建和测试。运行 `pnpm run release:code2api --preview` 可在未提交的工作树中试打七种便携包。正式打包时工作树应干净，运行 `pnpm run release:code2api`。版本由 code2api/package.json 决定，必须和 runtime 下的清单及锁文件一致。通过 `--out /新的目录` 指定输出目录。已有发布目录会保留。
 
 打包脚本读取启动器固定的六组 SHA-256，从 nodejs.org 下载 Node.js 原始发行包并校验，也可以用 `--cache /下载目录` 复用同名文件。平台包仅包含对应的启动器和 Node.js 发行包。Node.js 的许可证随原始发行包提供。通用版无需预先选择 CPU。正式包还会通过 git archive 导出当前提交的源码。发布时使用同一提交的 Git 标签，并将 SHA256SUMS.txt 一并上传。分别在发布前和回下载后运行 `shasum -a 256 -c SHA256SUMS.txt`。
 

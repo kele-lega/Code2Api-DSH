@@ -53,19 +53,29 @@ await once(server,'listening')
 const base='http://127.0.0.1:'+server.address().port+'/v1'
 const port = '0'
 const installer = process.argv.includes('--installer')
+const installed = process.argv.includes('--installed')
+const desktop = installed && process.platform !== 'linux'
+const slow = process.argv.includes('--emulated')
 const launcher = process.platform === 'darwin' ? 'start.command' : 'start.sh'
 let program = installer ? join(target,launcher) : process.execPath
 const prefix = installer ? [] : [join(target,'start.mjs')]
 // macOS looks up the login keychain relative to HOME. Isolate the runtime and profile separately.
 const installEnv = installer ? {XDG_DATA_HOME:join(temp,'data'),npm_config_cache:join(temp,'npm-cache')} : {}
+if (installed) {
+  const executable = process.platform === 'win32' ? 'node.exe' : 'bin/node'
+  program = desktop ? join(target,'node',executable) : join(target,'usr/bin/code2api-dsh')
+  prefix.splice(0,prefix.length,...(desktop ? [join(target,'app/desktop.mjs'),'--managed'] : []))
+  installEnv.npm_config_offline = 'true'
+}
 if (installer && process.argv.includes('--rosetta')) {
   prefix.push('-x86_64','/bin/bash',program)
   program = '/usr/bin/arch'
 }
 const child = spawn(program,[...prefix,'--patch',
-  resolve(import.meta.dirname,'../../apps/web/tests/pin-browse-picker.overlay.yml'),'--patch',overlay,'--no-open'],{
-  env:{...process.env,...installEnv,CODE2API_HOME:home,CODE2API_PORT:port},cwd:work,stdio:['ignore','pipe','pipe'],
+  resolve(import.meta.dirname,'../../apps/web/tests/pin-browse-picker.overlay.yml'),'--patch',overlay,...(desktop ? [] : ['--no-open'])],{
+  env:{...process.env,...installEnv,CODE2API_HOME:home,CODE2API_PORT:port},cwd:work,stdio:[desktop ? 'pipe' : 'ignore','pipe','pipe'],
 })
+if (desktop) child.stdin.on('error', () => {}) // The child can exit before teardown closes the pipe.
 const done = once(child,'exit')
 let browser
 let page
@@ -75,7 +85,9 @@ try {
     let output=''
     child.stdout.on('data',bytes=>{
       output=(output+String(bytes)).slice(-4096)
-      const url=output.match(/http:\/\/127\.0\.0\.1:\d+\/\S+(?=\s)/)?.[0]
+      const url=desktop
+        ? output.match(/(?:^|\n)dsh web: (http:\/\/127\.0\.0\.1:\d{1,5}\/\?token=[A-Za-z0-9_-]+)\r?\n/)?.[1]
+        : output.match(/http:\/\/127\.0\.0\.1:\d+\/\S+(?=\s)/)?.[0]
       if(url){clearTimeout(timer);ok(url)}
     })
     child.stderr.on('data',bytes=>process.stderr.write(String(bytes).replace(/http\S+/g,'[URL]').slice(0,240)))
@@ -84,9 +96,9 @@ try {
   const endpoint = new URL('/code2api/manage',url)
   const req = {method:'POST',body:'{"action":"status"}',headers:{'content-type':'application/json','x-code2api':'1',origin:endpoint.origin}}
   assert.equal((await fetch(endpoint,req)).status,401)
-  browser=await chromium.launch({headless:true})
+  browser=await chromium.launch({headless:true,executablePath:process.env.CODE2API_TEST_CHROMIUM})
   page=await browser.newPage({viewport:{width:1152,height:770}})
-  page.setDefaultTimeout(14000)
+  page.setDefaultTimeout(slow ? 90000 : 14000)
   await page.goto(url)
   const click = selector=>page.locator('#code2api '+selector).click()
   await page.locator('#code2api input[name=username]').waitFor()
@@ -108,7 +120,7 @@ try {
   await click('#select button[type=submit]')
   await nav
   const notice=page.getByRole('button',{name:'继续',exact:true})
-  if (await notice.isVisible({timeout:2500}) || await notice.waitFor({timeout:4000}).then(()=>true,()=>false)) await notice.click()
+  if (await notice.isVisible({timeout:2500}) || await notice.waitFor({timeout:slow ? 30000 : 4000}).then(()=>true,()=>false)) await notice.click()
   const box=page.locator('#root [data-composer-input=true]')
   await box.waitFor()
   await page.locator('#root').getByText('local-text',{exact:true}).first().waitFor()
@@ -136,8 +148,15 @@ try {
   process.exitCode=1
 } finally {
   await browser?.close()
-  child.kill('SIGTERM')
-  await done
+  if (desktop) child.stdin.end()
+  else child.kill('SIGTERM')
+  const timeout = setTimeout(()=>child.kill('SIGKILL'),12000)
+  const [code] = await done
+  clearTimeout(timeout)
+  if (desktop && code !== 0) {
+    console.error('Desktop server did not exit cleanly')
+    process.exitCode=1
+  }
   const closed=once(server,'close')
   server.close()
   server.closeAllConnections()

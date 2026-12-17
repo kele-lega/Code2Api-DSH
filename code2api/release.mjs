@@ -38,7 +38,8 @@ export function targets() {
   return rows
 }
 
-async function runtime(target, cache, stage) {
+/** Stage and verify the same official runtime for portable and system installers. */
+export async function stageRuntime(target, cache, stage) {
   const file = join(stage, target.filename)
   if (cache) copyFileSync(join(cache, target.filename), file)
   else execFileSync('curl', ['--proto', '=https', '--proto-redir', '=https', '-fLSs', '--retry', '3',
@@ -73,7 +74,7 @@ export async function assemble({ out, cache, preview }) {
       const folder = join(work, target.id ?? target.os)
       const stage = join(folder, app)
       pack(stage, target.os)
-      if (target.id) await runtime(target, cache, stage)
+      if (target.id) await stageRuntime(target, cache, stage)
       const suffix = target.id ? names[target.os] + '-' + target.arch : 'universal'
       const file = stem + '-' + suffix + (target.os === 'linux' ? '.tar.gz' : '.zip')
       archive(folder, target.os, join(payload, file))

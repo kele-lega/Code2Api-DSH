@@ -4,9 +4,9 @@ English | [中文](README.zh.md)
 
 Code2Api DSH is an independent edition of DeepSeek Harness. Open the local Web workbench, sign into Code2Api, and pick a pool and model. You can also use a personal API key from another provider.
 
-**[Download for Windows, macOS or Linux](https://github.com/kele-lega/Code2Api-DSH/releases)** · [Setup guide](code2api/README.md) · [Development](code2api/DEVELOPMENT.md) · [中文开发指南](code2api/DEVELOPMENT.zh.md)
+**[Download for Windows, macOS or Linux](https://github.com/kele-lega/Code2Api-DSH/releases/latest)** · [Setup guide](code2api/README.md) · [Development](code2api/DEVELOPMENT.md) · [中文开发指南](code2api/DEVELOPMENT.zh.md)
 
-Extract the archive and launch `start.cmd` on Windows, `start.command` on macOS, or `bash start.sh` on Linux. The first launch needs internet access to install dependencies. New sessions start with read-only permissions.
+Install the `.exe` on Windows, `.pkg` on Mac or `.deb` on Debian and Ubuntu desktops. Open **Code2Api DSH** from the application menu. Node.js and application dependencies are included. New sessions start with read-only permissions.
 
 To run the custom edition from this repository, use `pnpm install --frozen-lockfile`, `pnpm run build:code2api`, then `pnpm run code2api`. The following sections describe the upstream project and native launch commands.
 

@@ -3,6 +3,8 @@ import { join, resolve, delimiter } from 'node:path'
 import { homedir } from 'node:os'
 import { pathToFileURL } from 'node:url'
 const root=import.meta.dirname
+// Native windows use exit codes for known startup failures and never display child logs.
+const installed = process.argv[1] === join(root, 'desktop.mjs')
 const local=join(root,'node_modules/@deepseek-ai/dsh/lib/bin.js')
 const cli=existsSync(local)?local:resolve(root,'../apps/cli/lib/bin.js')
 const home=resolve(process.env.CODE2API_HOME || join(homedir(),'.code2api-harness'))
@@ -39,4 +41,10 @@ launch().catch(error=>{
   }
   console.error(notice[error.kind ?? error.message] ?? '启动失败。请检查本机运行环境、安全存储和端口占用。')
   process.exitCode=1
+  if (installed) {
+    if (error.kind === 'VAULT') process.exitCode=77
+    else if (error.message === 'port' || error.code === 'EADDRINUSE') process.exitCode=78
+    else if (error.message === 'build') process.exitCode=72
+    else if (['EACCES', 'ENOSPC', 'ENOTDIR', 'EROFS'].includes(error.code)) process.exitCode=73
+  }
 })

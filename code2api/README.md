@@ -6,19 +6,27 @@ This independent DeepSeek Harness edition starts a local Web service and opens y
 
 ## Download and launch
 
-Choose your OS and processor in [Releases](https://github.com/kele-lega/Code2Api-DSH/releases). Use x64 for most Intel and AMD computers. Use arm64 for Apple silicon, Windows on Arm and 64-bit ARM Linux. The universal installer downloads the matching Node.js at first launch. The source archive is for developers.
+Choose one file for your computer in the [latest release](https://github.com/kele-lega/Code2Api-DSH/releases/latest). For Intel or AMD choose x64 on Windows and amd64 on Linux. On a Mac, check About This Mac for your chip. GitHub’s Source code downloads are for developers.
 
-Extract the entire Code2Api-DSH directory to a writable location with a short path. Leave the included Node.js archive intact. The launcher verifies the SHA-256 of Node.js 24.24.0 and extracts it for your account. Each installer needs internet access for the locked dependencies on first launch. Allow 2 GB. The system Node installation stays intact. Open the same launcher on subsequent runs.
-
-| Platform | Launch | Requirements |
+| Platform | Filename ending | Install and open |
 | --- | --- | --- |
-| macOS | Double-click `start.command`. If the file has lost its executable bit, run `bash start.sh` | Apple silicon or Intel, unlocked login keychain |
-| Windows | Extract under your local user directory and open `start.cmd` | Credential Manager, PowerShell, curl.exe and tar.exe. Use 64-bit Windows 11 where possible |
-| Linux | Run `bash start.sh` in the extracted directory | x64 or ARM64, a glibc desktop, curl, tar, sha256sum, D-Bus and an unlocked Secret Service such as GNOME Keyring. Terminal support depends on native bwrap or Landlock support |
+| 64-bit Windows 10/11 | `Windows-x64.exe` or `Windows-arm64.exe` | Double-click to install for the current user. Choose to launch or add a desktop shortcut at the last step. Reopen **Code2Api DSH** from Start. Requires Credential Manager and .NET Framework 4.8 or later. Windows 11 is recommended on Arm |
+| macOS 13.5 or later | `macOS-arm64.pkg` for Apple silicon or `macOS-x64.pkg` for Intel | Double-click, authorize the installation and open **Code2Api DSH** in Applications. Unlock the login keychain |
+| Debian / Ubuntu desktop | `Linux-amd64.deb` or `Linux-arm64.deb` | Open with the software installer or use a command below. Choose **Code2Api DSH** from the applications menu or run `code2api-dsh` |
 
-This online installer is unsigned and has no macOS notarization. Check the source and checksum. Your keychain may ask for access on first use. Review any OS warning and keep security checks enabled.
+Allow at least 3 GB of free space. The installers include Node.js 24.24.0 and application dependencies. You can launch without extracting source, installing Node.js or running npm. Account access and online models require a connection. Linux may download missing system packages during installation. Use a desktop browser, a terminal, a user D-Bus session and an unlocked Secret Service such as GNOME Keyring. Debian 12 or Ubuntu 22.04 or newer is recommended.
 
-Keep the terminal open. The service binds to loopback on port 3086 by default. Press Ctrl+C to stop it. Restart for a new browser entry. The initial project directory is `Code2Api Projects/deepseek-harness/default-workspace` under your home. Open your own project in the UI.
+On Linux run this command from the download directory, substituting your actual filename for the v0.1.1 amd64 example. Use apt to resolve system dependencies. If they are already installed, you can also run `sudo dpkg -i ./Code2Api-DSH-0.1.1-Linux-amd64.deb`.
+
+```sh
+sudo apt install ./Code2Api-DSH-0.1.1-Linux-amd64.deb
+```
+
+**Verify the download** against `SHA256SUMS.txt` in the release. Run `Get-FileHash FILE -Algorithm SHA256` in PowerShell, `shasum -a 256 FILE` on macOS or `sha256sum FILE` on Linux. The Windows installer has no publisher signature and the macOS package has no Developer ID signature or notarization. Your OS may block installation. Keep OS security checks enabled. Stop if the origin or checksum is wrong.
+
+**When you open the application**, the service listens on loopback, using port 3086 by default. It opens the workbench in your default browser. On Windows or Mac you can minimize the launcher, select 打开工作台 to reopen the workbench or 退出 to stop the service. On Linux keep the terminal open and press Ctrl+C to stop. Closing a browser tab may leave the service running. The initial project is `Code2Api Projects/deepseek-harness/default-workspace` under your home. Open your own projects in the workbench.
+
+**Quit the workbench before installing an update or uninstalling.** Use Installed apps on Windows, move Code2Api DSH from Applications to the Trash on macOS or run `sudo apt remove code2api-dsh` on Linux. These actions preserve your projects and `.code2api-harness` under your home. Before handing over a computer, sign out, remove providers and review personal keys on the website. Earlier portable releases still use `start.cmd`, `start.command` or `bash start.sh` after extraction and require internet access for dependencies at first launch. Stop the portable version before opening an installed copy.
 
 ## Sign in for the first time
 
@@ -47,7 +55,7 @@ Select **Use another provider** or **Add provider**. Choose OpenAI, DeepSeek, An
 
 The recommended provider appears by default. Submitting the sign-in form sends your username and password over HTTPS to api.kelelega.top. Connecting a pool uses a key name derived from a random installation ID and a hash of the pool name. Refreshing usage requests member data from that site. Sending a task shares chat context, potentially including file contents, paths and tool results, with the selected model provider. Cancel running tasks and sign out or remove the provider to stop sending. These actions preserve data already sent and server-side personal keys.
 
-The profile lives in `.code2api-harness` under your home. The OS credential store protects the encryption key for managed channels and credentials saved through this edition's native settings. Passwords and one-time codes are transient. Keep secrets out of prompts, chats, environment files and project configuration. Programs and plugins running under your OS account can access your data. See the included SAFETY.zh.md.
+The profile lives in `.code2api-harness` under your home. The OS credential store protects the encryption key for managed channels and credentials saved through this edition's native settings. Passwords and one-time codes are transient. Keep secrets out of prompts, chats, environment files and project configuration. Programs and plugins running under your OS account can access your data. See the included SAFETY.md.
 
 | Symptom | What to do |
 | --- | --- |
@@ -57,6 +65,6 @@ The profile lives in `.code2api-harness` under your home. The OS credential stor
 | Authentication failure or empty catalog | Verify pool, model access, URL and protocol. Sign in again or replace the key and run discovery |
 | Rate limit, timeout or interrupted stream | Wait for pending tasks, reduce concurrency, check the connection or increase the timeout. Inspect actual file changes before resuming interrupted tools |
 | Browser missing or port occupied | Stop the prior process and restart. Set CODE2API_PORT to a free port if needed. Explicit --no-open mode prints a local URL containing credentials. Keep it private |
-| Installation interrupted | Check access to nodejs.org and registry.npmjs.org. Verify write access, extract the whole archive and run the launcher again |
+| Installation interrupted | Close old processes. Check the processor, checksum and free space. On Linux use apt for system dependencies. For a portable release also check access to nodejs.org and registry.npmjs.org |
 
 The workbench and panel start in Simplified Chinese. The top-right button switches panel language. Native language settings are separate. Share only redacted error categories, timestamps and status codes for diagnostics.

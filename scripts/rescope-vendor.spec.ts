@@ -40,11 +40,13 @@ it('lists the complete eligible corpus when tracked paths exceed one MiB', () =>
 describe('rescope file selection', () => {
   it('excludes generated lockfiles and pairing records', () => {
     expect(isRescopeExcluded('pnpm-lock.yaml')).toBe(true)
+    expect(isRescopeExcluded('code2api/runtime/package-lock.json')).toBe(true)
     expect(isRescopeExcluded('docs/architecture.i18n.yaml')).toBe(true)
   })
 
   it.each([
     'scripts/other/package-lock.json',
+    'code2api/runtime/package.json',
     'packages/example/src/index.ts',
     'packages/example/package.json',
   ])('keeps %s subject to upstream package-name checks', (file) => {

@@ -6,19 +6,27 @@
 
 ## 下载与启动
 
-前往 [Releases](https://github.com/kele-lega/Code2Api-DSH/releases)，根据系统和处理器选择安装包。Intel 和 AMD 电脑通常使用 x64，Apple 芯片、Windows on Arm 和 64 位 ARM Linux 使用 arm64。标为 universal 的通用包会在首次运行时自动下载匹配的 Node.js。source 是供开发者构建的源码。
+前往 [最新版本](https://github.com/kele-lega/Code2Api-DSH/releases/latest)，在下载列表中选择一个与系统和处理器相符的文件。Windows 的 Intel 或 AMD 电脑通常选 x64，Linux 对应的名称是 amd64。Mac 可在苹果菜单的“关于本机”中查看芯片。GitHub 自动列出的 Source code 供开发者使用。
 
-解压整个 Code2Api-DSH 目录，放在自己有写权限、路径较短的位置。保留目录内的 Node.js 压缩文件，启动器会校验并解压它。平台包内含 Node.js 24.24.0，所有版本首次启动都要联网安装锁定依赖。预留 2 GB 空间。安装程序核对 Node.js 的 SHA-256，不改系统 Node 版本。以后打开同一启动文件即可。
-
-| 系统 | 启动方式 | 凭证和环境要求 |
+| 系统 | 选择文件 | 安装和打开 |
 | --- | --- | --- |
-| macOS | 双击 `start.command`。若文件没有执行权限，在目录中执行 `bash start.sh` | 已解锁的登录钥匙串，Apple 芯片或 Intel |
-| Windows | 解压到本机，例如用户目录下的 Code2Api-DSH，双击 `start.cmd` | Windows 凭据管理器、PowerShell、curl.exe 和 tar.exe，推荐 64 位 Windows 11 |
-| Linux | 在解压目录运行 `bash start.sh` | x64 或 ARM64，glibc 桌面环境、curl、tar、sha256sum、D-Bus 和已解锁的 Secret Service，例如 GNOME Keyring。终端受上游 bwrap 或 Landlock 支持情况影响 |
+| Windows 10/11 64 位 | `Windows-x64.exe` 或 `Windows-arm64.exe` | 双击安装，在最后一步打开工作台或创建桌面快捷方式。以后从开始菜单打开 **Code2Api DSH**。按当前用户安装，使用 Windows 凭据管理器。建议 Arm 电脑安装 Windows 11，需系统提供 .NET Framework 4.8 或更新版 |
+| macOS 13.5 及以上 | Apple 芯片选 `macOS-arm64.pkg`，Intel 选 `macOS-x64.pkg` | 双击并按系统提示授权安装，从“应用程序”打开 **Code2Api DSH**。需要解锁登录钥匙串 |
+| Debian / Ubuntu 桌面 | `Linux-amd64.deb` 或 `Linux-arm64.deb` | 双击用软件安装器打开，也可以使用下方命令。从应用菜单打开 **Code2Api DSH**，或运行 `code2api-dsh` |
 
-本包是联网安装包，未做操作系统代码签名或公证。请在可信环境核对来源和校验值。首次打开可能需要在系统钥匙串中允许访问。若系统阻止脚本，请查看系统给出的原因，保留安全检查。
+安装包包含 Node.js 24.24.0 和应用依赖，建议预留至少 3 GB 空间。无需另装 Node.js、解压源码或执行 npm。登录和使用在线模型时需要联网。Linux 安装时系统包管理器可能需要联网补齐系统库。桌面需有默认浏览器、终端、用户 D-Bus 和已解锁的 Secret Service，例如 GNOME Keyring。建议使用 Debian 12 或 Ubuntu 22.04 及以上版本。
 
-保持启动窗口开启。网页只在本机回环地址监听。默认端口为 3086。关闭服务可在该窗口按 Ctrl+C。浏览器入口失效时重新启动。首次工作目录为用户目录下的 `Code2Api Projects/deepseek-harness/default-workspace`，可在界面内打开自己的项目。
+在下载目录中安装 Linux 版时，可使用下面的命令。示例使用 v0.1.1 的 amd64 包，其他版本请换成实际文件名。推荐使用 apt 处理系统依赖。已安装全部依赖时也可以用 `sudo dpkg -i ./Code2Api-DSH-0.1.1-Linux-amd64.deb`。
+
+```sh
+sudo apt install ./Code2Api-DSH-0.1.1-Linux-amd64.deb
+```
+
+请用发布页提供的 `SHA256SUMS.txt` **核对下载文件**。使用 Windows PowerShell 的 `Get-FileHash 文件名 -Algorithm SHA256`、macOS 的 `shasum -a 256 文件名` 或 Linux 的 `sha256sum 文件名` 核对对应值。Windows 安装程序没有发布者签名，macOS 安装包没有 Developer ID 签名或公证，系统可能拦截。请保留系统安全检查，来源或校验值不符时停止安装。
+
+**启动后**，工作台自动在默认浏览器打开，只监听本机回环地址，默认端口为 3086。Windows 和 Mac 上可最小化启动窗口，点击“打开工作台”可重新进入，点击“退出”停止服务。Linux 需保持终端窗口开启，按 Ctrl+C 停止。关闭浏览器标签页后服务仍可能运行。初始项目位于用户目录的 `Code2Api Projects/deepseek-harness/default-workspace`。也可从工作台打开自己的项目。
+
+**更新或卸载前先退出工作台**。更新时安装对应的新版本。移除应用时，Windows 在“已安装的应用”中卸载，Mac 将“应用程序”中的 Code2Api DSH 移到废纸篓，Linux 执行 `sudo apt remove code2api-dsh`。项目和用户目录下的 `.code2api-harness` 会保留。转交设备前请先退出账号、移除渠道，并检查站点中的个人密钥。旧版便携包仍可从历史版本下载，解压后运行 `start.cmd`、`start.command` 或 `bash start.sh`。便携包首次启动需要联网下载依赖，切换到安装版前先关闭旧进程。
 
 ## 首次登录
 
@@ -56,7 +64,7 @@
 | 个人密钥未确认 | 在网站查看当前号池对应的 Harness 密钥、已用密钥数量、到期时间和额度。同名重复时不会任选一把。核对后再试 |
 | 认证失败或列表为空 | 核对密钥使用的号池、模型权限、地址和协议。重新登录或更新密钥后再检测 |
 | 限流、超时或流式回复中断 | 等待已有任务结束，减少并行会话，再检查网络或增加超时。对已经执行过的工具操作，先检查项目状态再继续 |
-| 浏览器没打开或端口已占用 | 停止之前的启动进程，再用同一启动文件打开。高级用户可设置 CODE2API_PORT 为其他空闲端口。显式传入 --no-open 会在本机终端显示带登录凭证的入口，禁止转发或录屏分享 |
-| 安装中断 | 检查访问 nodejs.org 和 registry.npmjs.org 的网络，确认目录可写，再运行启动文件。不要在压缩包预览窗口中启动 |
+| 浏览器没打开或端口已占用 | 停止之前的启动进程，再重新打开工作台。高级用户可设置 CODE2API_PORT 为其他空闲端口。显式传入 --no-open 会在本机终端显示带登录凭证的入口，禁止转发或录屏分享 |
+| 安装中断 | 先退出旧进程，核对处理器、下载校验值和可用空间。Linux 可用 apt 安装系统依赖。仅便携版还需检查 nodejs.org 和 registry.npmjs.org 的连接 |
 
 工作台和定制面板默认简体中文。面板右上角可切换英文，原生界面的语言独立在通用设置中选择。调试时只分享脱敏后的错误分类、时间和状态码。

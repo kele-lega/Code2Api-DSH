@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path'
 const source = import.meta.dirname
 const artifacts = ['credentials', 'domain', 'http', 'hub', 'index', 'manager', 'providers', 'vault']
 const entries = {
+  installed: [],
   universal: ['start.cmd', 'start.sh', 'start.command'],
   win: ['start.cmd'],
   darwin: ['start.sh', 'start.command'],

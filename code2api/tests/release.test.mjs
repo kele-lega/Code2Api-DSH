@@ -27,7 +27,7 @@ test('one pinned Node archive for every operating system and processor', () => {
 test('packages contain the intended launchers, patched modules and attribution without local state', t => {
   const dir = fixture(t)
   for (const [os, launchers] of Object.entries({
-    linux: ['start.sh'], win: ['start.cmd'], darwin: ['start.command', 'start.sh'],
+    installed: [], linux: ['start.sh'], win: ['start.cmd'], darwin: ['start.command', 'start.sh'],
     universal: ['start.cmd','start.command','start.sh'],
   })) {
     const stage = join(dir, os)
