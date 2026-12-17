@@ -19,6 +19,12 @@
   disabled: true
 - id: remote-connection
   disabled: true
+# The desktop Host lives on loopback even when the operating system reports no internet.
+- id: connection
+  config:
+    trustedHosts: !!js ctx.webStartup.trustedHosts
+    recovery:
+      followBrowserNetwork: false
 - id: web-runtime
   config:
     publicUrl: !!js ctx.webStartup.publicUrl

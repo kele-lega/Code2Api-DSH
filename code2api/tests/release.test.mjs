@@ -40,7 +40,11 @@ test('packages contain the intended launchers, patched modules and attribution w
   }
   assert.match(readFileSync(join(stage, 'lib/providers.js'), 'utf8'), /\.\/adapter\.js/)
   assert.match(readFileSync(join(stage, 'lib/credentials.js'), 'utf8'), /\.\/local\.js/)
-  assert.match(readFileSync(join(stage, 'web.patch.yml'), 'utf8'), /openBrowser: false/)
+  const patch = readFileSync(join(stage, 'web.patch.yml'), 'utf8')
+  assert.match(patch, /openBrowser: false/)
+  const connection = patch.split(/^- id: /m).find(row => row.startsWith('connection\n'))
+  assert.match(connection, /recovery:\s*followBrowserNetwork: false/)
+  assert.match(connection, /trustedHosts: !!js ctx\.webStartup\.trustedHosts/)
   assert.ok(files.every(f => !/node_modules|native\.v1|channels\.v1|\.env|\.credentials|tests|\.log$/.test(f)))
 })
 
