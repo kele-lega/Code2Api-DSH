@@ -1,0 +1,262 @@
+/* Attached only while the Code2Api desktop plugin is mounted. The account
+   shadow tree inherits this palette from the same DSH appearance switch. */
+@font-face {
+  font-family: InkLora;
+  src: url(/code2api/lora.woff2) format("woff2");
+  font-weight: 400 700;
+  font-display: swap;
+}
+
+body {
+  --ink-serif: InkLora, "Songti SC", STSong, "Noto Serif SC", "Source Han Serif SC", "Noto Serif CJK SC", SimSun, Georgia, serif;
+  --ink-paper: #f4f1ea;
+  --ink-desk: #ebe6db;
+  --ink-surface: #f8f6f0;
+  --ink-text: #191816;
+  --ink-sub: #4d4a44;
+  --ink-muted: #706b62;
+  --ink-rule: #d9d4c9;
+  --ink-edge: #c5c0b5;
+  --ink-wash: #1918160c;
+  --ink-selected: #19181616;
+  --ink-red: #c1351f;
+  --ink-deep: #a62a17;
+  --ink-accent: #a62a17;
+  --ink-tint: #c1351f1a;
+  --ink-blue: #3b5a6e;
+  --ink-jade: #4e6650;
+  --ink-hill: #3d3a35;
+  --ink-sun: var(--ink-red);
+  --ink-grain: url(/code2api/paper.webp);
+  --ink-hills: url(/code2api/hills.webp);
+  --ink-disc: url(/code2api/sun.webp);
+  --ink-seal: url(/code2api/seal.webp);
+  --ink-brush: url(/code2api/stamp.webp);
+  --ink-stroke: url(/code2api/stroke-2.webp);
+  --ink-frame: url(/code2api/btn-frame.webp);
+}
+
+body[data-ds-dark-theme] {
+  --ink-controls: dark;
+  --ink-paper: #101215;
+  --ink-desk: #181b1f;
+  --ink-surface: #15181c;
+  --ink-text: #e8e3d8;
+  --ink-sub: #c2bdb3;
+  --ink-muted: #a49f95;
+  --ink-rule: #30343a;
+  --ink-edge: #484e56;
+  --ink-wash: #e8e3d80e;
+  --ink-selected: #e8e3d81a;
+  --ink-red: #bf402b;
+  --ink-deep: #af3824;
+  --ink-accent: #f08c78;
+  --ink-tint: #cf4a3329;
+  --ink-blue: #93b3c6;
+  --ink-jade: #a6c3a4;
+  --ink-hill: #8d96a3;
+  --ink-sun: #e8e3d8;
+  --ink-grain: none;
+}
+
+/* Keep the native typography, code colors and status colors in transcripts. */
+html body, html body[data-ds-dark-theme] {
+  --dsw-alias-bg-base: var(--ink-paper);
+  --dsw-alias-bg-layer-1: var(--ink-surface);
+  --dsw-alias-bg-layer-2: var(--ink-surface);
+  --dsw-alias-bg-layer-3: var(--ink-surface);
+  --dsw-alias-turn-trigger-bg: var(--ink-surface);
+  --dsw-alias-bg-module-platform: var(--ink-desk);
+  --dsw-alias-bg-overlay: var(--ink-desk);
+  --dsw-alias-label-primary: var(--ink-text);
+  --dsw-alias-label-secondary: var(--ink-sub);
+  --dsw-alias-label-tertiary: var(--ink-muted);
+  --dsw-alias-label-dimmed: var(--ink-muted);
+  --dsw-alias-label-caption: var(--ink-muted);
+  --dsw-alias-label-primary-bluish: var(--ink-accent);
+  --dsw-alias-interactive-bg-hover: var(--ink-wash);
+  --dsw-alias-interactive-bg-hover-solid: var(--ink-desk);
+  --dsw-alias-interactive-bg-active: var(--ink-selected);
+  --dsw-alias-border-l1: var(--ink-wash);
+  --dsw-alias-border-l2: var(--ink-rule);
+  --dsw-alias-border-l3: var(--ink-edge);
+  --dsw-alias-link: var(--ink-blue);
+  --dsw-alias-state-business-primary: var(--ink-red);
+  --dsw-alias-state-business-tertiary: var(--ink-tint);
+  --dsw-alias-button-info-fill: var(--ink-red);
+  --dsw-alias-button-info-hover: var(--ink-deep);
+  --dsw-alias-button-elevated-fill: var(--ink-surface);
+  --dsw-alias-button-floating-fill: var(--ink-surface);
+  --dsw-alias-button-floating-hover: var(--ink-desk);
+  --dsw-specific-sidebar-fill: var(--ink-desk);
+  --dsw-specific-sidebar-nav-item-active: var(--ink-selected);
+  --dsw-specific-sidebar-nav-item-active-accent: var(--ink-tint);
+  --dsw-specific-input-major: var(--ink-surface);
+  --dsw-specific-selector: var(--ink-wash);
+  --dsw-specific-menu: var(--ink-surface);
+  --dsw-specific-bubble: var(--ink-desk);
+  --dsw-specific-bubble-highlight: var(--ink-tint);
+}
+
+[data-slot="sidebar"] > div {
+  box-shadow: inset -1px 0 var(--ink-rule);
+  font-family: var(--ink-serif);
+  --dsw-radius-sm: 4px;
+  --dsw-radius-md: 5px;
+}
+
+[data-slot="sidebar.session.action"] > button,
+button[data-code2api-start] {
+  position: relative;
+  isolation: isolate;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  box-shadow: none;
+  color: #fff8ef;
+  font-family: var(--ink-serif);
+}
+[data-slot="sidebar.session.action"] > button::before,
+[data-code2api-start]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--ink-red);
+  mask: var(--ink-brush) center / 100% 100% no-repeat;
+}
+[data-slot="sidebar.session.action"] > button:hover::before,
+[data-code2api-start]:hover::before { background: var(--ink-deep); }
+
+[data-sidebar-list-area] [aria-selected="true"] {
+  color: var(--ink-accent);
+  background: var(--ink-tint);
+  border-radius: 3px;
+}
+
+[data-shortcut-modal="settings"] {
+  --dsw-radius-panel: 6px;
+  --dsw-radius-md: 4px;
+  --dsw-radius-sm: 3px;
+  font-family: var(--ink-serif);
+}
+[data-shortcut-modal="settings"] nav [aria-current="true"] {
+  color: var(--ink-accent);
+  background: var(--ink-tint);
+}
+[data-slot="settings.header"] { font-family: var(--ink-serif); }
+
+/* The hero root isolates negative layers. Keep the artwork out of active
+   sessions, embedded conversations and the composer's scrolling area. */
+[data-slot="main.conversation"] > [data-phase="hero"] {
+  background-image: var(--ink-grain);
+  background-blend-mode: multiply;
+  font-family: var(--ink-serif);
+}
+[data-slot="main.conversation"] > [data-phase="hero"]::before,
+[data-slot="main.conversation"] > [data-phase="hero"]::after,
+[data-conversation-variant="main"][data-content-phase="hero"]::before,
+[data-conversation-variant="main"][data-content-phase="hero"]::after {
+  content: "";
+  pointer-events: none;
+  position: absolute;
+  z-index: -1;
+  background: var(--ink-hill);
+}
+[data-slot="main.conversation"] > [data-phase="hero"]::before {
+  right: 15%;
+  top: 17%;
+  width: clamp(42px, 4.5vw, 84px);
+  aspect-ratio: 1;
+  mask: var(--ink-disc) center / contain no-repeat;
+  background: var(--ink-sun);
+  opacity: .8;
+}
+[data-slot="main.conversation"] > [data-phase="hero"]::after {
+  right: 0;
+  bottom: 0;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  max-height: 76%;
+  mask: var(--ink-hills) right bottom / 100% 100% no-repeat;
+  opacity: .85;
+}
+[data-ds-dark-theme] [data-slot="main.conversation"] > [data-phase="hero"]::after { opacity: .62; }
+[data-conversation-variant="main"][data-content-phase="hero"]::before {
+  left: 0;
+  top: 3%;
+  width: min(16%, 158px);
+  aspect-ratio: 420 / 1042;
+  mask: url(/code2api/bamboo.webp) left top / contain no-repeat;
+  opacity: .22;
+}
+[data-conversation-variant="main"][data-content-phase="hero"]::after {
+  right: 24%;
+  top: 9%;
+  width: min(16%, 162px);
+  aspect-ratio: 420 / 174;
+  mask: url(/code2api/geese.webp) center / contain no-repeat;
+  opacity: .62;
+}
+[data-composer-seat] [data-composer-card] {
+  --dsw-radius-panel: 5px;
+  border-radius: var(--dsw-radius-panel);
+  border: 1px solid var(--ink-rule);
+  box-shadow: 0 0 0 4px var(--ink-surface), 0 0 0 5px var(--ink-rule), 0 10px 30px #1918160a;
+}
+[data-composer-seat] [data-composer-card]:focus-within { border-color: var(--ink-blue); }
+[data-composer-placeholder] { color: var(--ink-muted); }
+@media (max-height: 560px) {
+  [data-slot="main.conversation"] > [data-phase="hero"]::before { top: 7%; width: 36px; }
+  [data-conversation-variant="main"][data-content-phase="hero"]::after { display: none; }
+}
+
+/* Keep the image stationary on the conversation root, outside scrolling text.
+   The opaque paper veil affects the picture only, never the controls. */
+[data-code2api-background] [data-slot="main.conversation"] > [data-phase="hero"],
+[data-code2api-background="all"] [data-slot="main.conversation"] > [data-phase] {
+  --paper-veil: color-mix(in srgb, var(--ink-paper) var(--wall-veil), transparent);
+  background-color: var(--ink-paper);
+  background-image: linear-gradient(var(--paper-veil), var(--paper-veil)), var(--wall-image);
+  background-position: center, var(--wall-position);
+  background-size: 100% 100%, var(--wall-fit);
+  background-repeat: no-repeat;
+  background-blend-mode: normal;
+}
+[data-code2api-background="all"] [data-slot="main.conversation"] > :is([data-phase="active"], [data-phase="settling"]) {
+  --paper-veil: color-mix(in srgb, var(--ink-paper) max(80%, var(--wall-veil)), transparent);
+}
+[data-code2api-background] [data-slot="main.conversation"] > [data-phase="hero"]::before,
+[data-code2api-background] [data-slot="main.conversation"] > [data-phase="hero"]::after,
+[data-code2api-background] [data-conversation-variant="main"][data-content-phase="hero"]::before,
+[data-code2api-background] [data-conversation-variant="main"][data-content-phase="hero"]::after {
+  content: none;
+}
+/* Keep title and workspace controls legible even with a fully opaque photo. */
+[data-code2api-background] :is([data-slot="shell.leading"], [data-slot="conversation.session.header.corner"]) button {
+  background-color: color-mix(in srgb, var(--ink-paper) 90%, transparent);
+}
+[data-code2api-background] :is([data-slot="shell.leading"], [data-slot="conversation.session.header.corner"]) button:hover {
+  background-color: var(--ink-desk);
+  color: var(--ink-text);
+}
+[data-code2api-background] [data-content-phase="hero"] [data-slot="conversation.composer"] > [data-chain-overlay-fallback] > div {
+  background: color-mix(in srgb, var(--ink-paper) 88%, transparent);
+  border-radius: 6px;
+  box-shadow: 0 0 0 10px color-mix(in srgb, var(--ink-paper) 88%, transparent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-slot="conversation.hero.brand.mark"] > span { animation: ink-seal-in 220ms ease-out; }
+  [data-slot="sidebar.session.action"] > button::before,
+  [data-code2api-start]::before,
+  [data-code2api-background-settings] button:enabled {
+    transition: transform 110ms ease-out, background-color 110ms ease-out;
+  }
+  [data-slot="sidebar.session.action"] > button:active::before,
+  [data-code2api-start]:active::before,
+  [data-code2api-background-settings] button:enabled:active { transform: scale(.975); }
+}
+@keyframes ink-seal-in {
+  from { transform: scale(1.12) rotate(-5deg); opacity: .4; }
+  70% { transform: scale(.97); }
+}

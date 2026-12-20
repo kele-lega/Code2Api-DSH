@@ -1,3 +1,0 @@
-#!/bin/sh
-# The menu entry never forwards external command-line or browser flags.
-exec /opt/code2api-dsh/code2api-desktop

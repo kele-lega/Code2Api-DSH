@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { authorizeRequest, readyMessage, safeLink, failureMessage } from '../desktop/policy.mjs'
+import { authorizeRequest, HUB_ORIGIN, HUB_URL, readyMessage, safeLink, failureMessage } from '../desktop/policy.mjs'
+import { HUB } from '../lib/domain.js'
 
 const origin = 'http://127.0.0.1:40812'
 const secret = 'x'.repeat(43)
@@ -37,6 +38,13 @@ test('Host credential is scoped to the owning window, origin, port and HTTP or W
     authorize('blob:'+origin+'/other'),authorize('http://other@127.0.0.1:40812/'), authorize(url,{Origin:'null'}),
     authorize(url,{'Sec-Fetch-Site':'cross-site'}),authorize(socket,{Origin:'https://untrusted.invalid'}),
   ]) assert.deepEqual(attempt,{cancel:true})
+})
+
+test('the member hub uses the official site and never receives the workbench credential',()=>{
+  assert.equal(HUB_ORIGIN,HUB)
+  assert.equal(HUB_URL,'https://api.kelelega.top/hub')
+  assert.equal(safeLink(HUB_URL)?.href,HUB_URL)
+  assert.deepEqual(authorize(HUB_URL),{cancel:true})
 })
 
 test('outgoing links use ordinary HTTPS only and failure copy is local and static',()=>{

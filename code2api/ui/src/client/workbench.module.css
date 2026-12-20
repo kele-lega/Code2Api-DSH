@@ -1,7 +1,13 @@
-.mark { display: block; flex: none; }
-.name { font-size: 18px; font-weight: 500; letter-spacing: -.45px; color: var(--dsw-alias-label-primary); }
-.heading { color: var(--dsw-alias-label-primary); font-weight: 500; }
-.account, .start, .row {
+.mark { display: block; flex: none; background: var(--ink-red); mask: var(--ink-seal) center / contain no-repeat; }
+.name { font-family: var(--ink-serif); font-size: 20px; font-weight: 500; letter-spacing: -.45px; color: var(--dsw-alias-label-primary); }
+.heading { font-family: var(--ink-serif); color: var(--dsw-alias-label-primary); font-weight: 500; }
+.memberActions {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+}
+.account, .hub, .start, .row {
   appearance: none;
   display: flex;
   min-width: 0;
@@ -18,9 +24,19 @@
   width: 100%;
   padding: 8px;
   gap: 10px;
-  border-radius: 12px;
+  border-radius: 4px;
 }
 .account[data-wide='false'] { justify-content: center; padding: 5px 0; }
+.hub {
+  min-height: 34px;
+  gap: 6px;
+  padding: 0 12px;
+  font-size: 14px;
+  text-decoration: none;
+  border-radius: 4px;
+}
+.hub[data-wide='false'] { justify-content: center; padding: 0; }
+.hub span[aria-hidden] { margin-inline-start: auto; color: var(--ink-muted); }
 .avatar[data-verified='true']::after {
   content: '';
   position: absolute;
@@ -29,8 +45,8 @@
   right: -1px;
   bottom: 0;
   border-radius: 50%;
-  background: #219a68;
-  border: 2px solid var(--dsw-alias-state-business-tertiary);
+  background: var(--ink-jade);
+  border: 2px solid var(--ink-desk);
 }
 .avatar {
   position: relative;
@@ -50,11 +66,8 @@
 .detail { font-size: 12px; line-height: 17px; color: var(--dsw-alias-label-secondary); }
 .start {
   height: 30px;
-  padding: 0 13px;
-  background: var(--dsw-alias-state-business-tertiary);
-  color: var(--dsw-alias-label-primary-bluish);
+  padding: 0 17px;
   white-space: nowrap;
-  border-radius: 16px;
   font-weight: 500;
 }
 /* Suppress only the empty native selector when its adjacent login action can populate it. */
@@ -69,7 +82,7 @@
   justify-content: space-between;
   padding: 8px;
   border: none;
-  border-radius: 8px;
+  border-radius: 4px;
   background: transparent;
   color: var(--dsw-alias-label-primary);
   font: inherit;
@@ -78,16 +91,23 @@
 }
 .menu span { color: var(--dsw-alias-label-secondary); }
 .menu:hover, .menu:focus-visible { background: var(--dsw-alias-interactive-bg-hover); }
-.section { width: 100%; display: grid; gap: 12px; padding-block: 16px; }
-.section h2 { font-size: 18px; font-weight: 500; margin: 0 0 8px; }
+.section { font-family: var(--ink-serif); width: 100%; display: grid; gap: 12px; padding-block: 16px; }
+.section h2::before {
+  content: "";
+  width: 18px;
+  height: 18px;
+  background: var(--ink-red);
+  mask: var(--ink-seal) center / contain no-repeat;
+}
+.section h2 { display: flex; align-items: center; gap: 8px; font-size: 20px; font-weight: 500; margin: 0 0 8px; }
 .row {
   padding: 16px;
-  border: 1px solid var(--dsw-alias-interactive-bg-hover);
-  border-radius: 12px;
+  border: 1px solid var(--ink-rule);
+  border-radius: 4px;
   flex-wrap: wrap;
   gap: 8px;
   justify-content: space-between;
   overflow-wrap: anywhere;
 }
-.account:hover, .row:hover, .start:hover { background: var(--dsw-alias-interactive-bg-hover); }
-.account:focus-visible, .row:focus-visible, .start:focus-visible { outline: 2px solid var(--dsw-alias-label-primary-bluish); }
+.account:hover, .hub:hover, .row:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.account:focus-visible, .hub:focus-visible, .row:focus-visible, .start:focus-visible { outline: 2px solid var(--dsw-alias-label-primary-bluish); }

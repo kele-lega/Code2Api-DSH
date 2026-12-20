@@ -49,7 +49,7 @@ async function shell(root, resources, target) {
   for (const file of ['package.json','main.mjs','policy.mjs','launch.html','preload.cjs']) {
     copyFileSync(join(entry, file), join(staging, file))
   }
-  copyFileSync(join(source, 'icon.svg'), join(staging, 'icon.svg'))
+  copyFileSync(join(source, '../public/seal.webp'), join(staging, 'seal.webp'))
   copyFileSync(join(root, 'mark.png'), join(staging, 'mark.png'))
   const archive = join(resources, 'app.asar')
   await asar.createPackage(staging, archive)
@@ -63,6 +63,8 @@ function windows(root, payload, target, hash) {
   const original = join(payload, 'electron.exe')
   const path = join(payload, 'Code2ApiDSH.exe')
   const exe = NtExecutable.from(readFileSync(original), { ignoreCert: true })
+  // IMAGE_SUBSYSTEM_WINDOWS_GUI keeps the launcher independent of a console window.
+  if (exe.newHeader.optionalHeader.subsystem !== 2) throw Error('Expected a Windows GUI executable')
   const resource = NtExecutableResource.from(exe)
   const info = Resource.VersionInfo.fromEntries(resource.entries)[0]
   const language = info.getAllLanguagesForStringValues()[0]

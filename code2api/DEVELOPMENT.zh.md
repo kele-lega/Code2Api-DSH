@@ -22,6 +22,8 @@ pnpm run code2api
 | `desktop.mjs`、`start.mjs`、`web.patch.yml` | 用内置 Node 启动仅监听 127.0.0.1 的上游 Host。`CODE2API_PORT` 默认 0，由系统选端口。开启中文、只读模式和安全存储，关闭上游账号入口、浏览器跳转和登录网址输出 |
 | `src/desktop-auth.ts`、`src/index.ts` | 每次启动生成随机凭据并注册上游桌面认证插件，经私有进程通道交给主进程。主进程只向指定工作台和本次地址注入认证头。管理接口另查来源、地址、方法、内容类型、请求头和 32 KiB 大小限制 |
 | `ui/src/client`、`public/panel.js`、`panel.css` | 在侧栏、输入区、模型菜单和设置插槽挂载入口。Shadow DOM 隔离面板样式，语言跟随原生设置。渠道快照不含已保存密钥 |
+| `public/ink.css`、`src/assets.ts` | 工作台和弹窗共用 Code2Api 配色。安装包和需认证的 Host 共用本地图片及字体清单。打包时随 Lora 字体附带许可证 |
+| `ui/src/client/background.ts`、`src/background.ts` | 在本机生成长边最多 2560 像素的静态 WebP。需认证的 `/code2api/background` 以独立文件 `code2api/background.v1` 原子保存显示选项和图片（最多 4 MiB）。默认背景不请求图片副本 |
 | `src/domain.ts`、`manager.ts` | Zod 验证输入和持久化数据，串行处理账号、渠道、刷新、默认模型、子代理选择、恢复和撤销 |
 | `src/hub.ts`、`http.ts` | 固定域名的成员 API、票据轮换、个人密钥和用量查询，超时、取消、退避、响应大小和错误分类 |
 | `src/providers.ts` | 解析目录，构造独立 PiAiAdapter，向 ctx.llm 注册随机渠道 ID，校验最终请求后注入渠道密钥 |
@@ -36,6 +38,8 @@ pnpm run code2api
 
 ## 中转站协议
 
+侧栏与账号面板共用 `desktop/policy.mjs` 中固定的 `HUB_URL`。桌面主进程通过 HTTPS 链接处理器为中转站创建临时网页会话。重复点击同一入口会将原窗口带到前台，保留站内跳转和未提交的表单。注册、价格和其他链接使用另外的窗口与会话。关闭中转站后再次打开会创建新会话。网页没有工作台的预加载脚本、登录凭据或管理权限。
+
 协议依据为 Code2Api 成员接入说明、正式版使用说明、服务端 `docs/authentication.md`、`router/api-router.go`、`controller/user.go`、`controller/auth_session.go`、`controller/hub.go`、`controller/token.go` 和模型目录实现。成员服务固定为 `https://api.kelelega.top`。下列为实际使用的接口。账号后台接口和模型接口使用不同凭证。
 
 | 操作 | 接口与约束 |
@@ -45,10 +49,16 @@ pnpm run code2api
 | 二次验证 | POST `/api/user/login/verify`，使用短期 flow_token 和 2fa。需要网页验证或仅通行密钥的账号可使用个人密钥方式 |
 | 刷新、退出 | POST `/api/user/auth/refresh` 和 `/api/user/auth/logout`，仅这两处携带 hub_new_api_refresh Cookie 与 X-Auth-Session。核对新旧成员 ID 和会话 ID |
 | 成员概览 | GET `/api/hub/self/overview`，核对成员身份，取当日用量、余额、限额和已授权且启用的号池。按站点 quota_per_unit 换算美元，limited 时标记部分记录 |
-| 个人密钥 | GET `/api/token/search` 按本安装和号池查找。用户选定默认分组并点击继续后，缺失时 POST `/api/token/`，再次查询并校验成员、分组、启用状态、有效期和剩余额度，再 POST `/api/token/{id}/key` |
+| 个人密钥 | GET `/api/token/search` 按本安装和分组查找。缺失时 POST `/api/token/` 一次，优先使用返回的脱敏记录。校验名称、归属、分组、状态、有效期和剩余额度后才 POST `/api/token/{id}/key` |
 | 模型与推理 | GET `/v1/models` 后使用 POST `/v1/responses`。新聊天默认模型交给 agentDefaultModel 保存。已开始的会话遵循上游选模规则 |
 
 服务端提供网站登录会话。这里使用成员密码和动态码，未假设站点提供独立桌面 OAuth 客户端或设备码授权。Access Token 只在内存，刷新票据随服务端轮换。没有打包任何共享密钥。创建的个人密钥按成员额度消费，无独立限额和过期日，禁止以该密钥查询用户额度。创建响应不确定时只重新搜索。重名或归属不符会拒绝取密钥。退出时先清除本机登录和成员渠道，再尝试撤销会话。服务器个人密钥由用户在工作台单独管理。
+
+账号面板默认随 `login` 提交 `quickStart: true`。未传或取消勾选时沿用手动流程。需要动态码时，宿主将选择和站点信息保留在本次验证流程中。验证成功后先保存会话，再复用登录预检的站点信息，只读取一次成员概览。自动配置中断后可用 `quickStart` 命令重试。手动连接时重新检查分组授权。
+
+自动配置要求余额大于零。按本机同一账号的最近选择、账号分组、`default` 分组、最低倍率的顺序选择一个已授权且启用的对话分组。同倍率沿用服务端顺序。模型以分组密钥查询到的目录为准，优先恢复仍在目录中的选择，其次优先支持工具和流式输出的模型。不发计费探测请求，不批量创建密钥。
+
+会话和访问令牌均有效且没有排队的配置变更时，聊天可在刷新用量期间直接校验本机渠道。校验包括成员、分组、令牌编号和密钥。令牌接近过期时，刷新仍按顺序执行。排队中的退出、移除渠道和切换配置优先于后续请求。
 
 ## 安全存储与请求边界
 
@@ -58,6 +68,16 @@ pnpm run code2api
 - 读取与写入使用上游 withFileLock。写入前比较上次读取的密文摘要，发现并发写入后拒绝覆盖。恢复默认只重置定制账号与渠道。保留原生设置和会话。
 - 仅允许 HTTPS 和本机回环 HTTP。第三方渠道更换地址或协议需再次输入密钥并创建新 ID。定制适配器关闭环境密钥回退，移除外来认证头和 Cookie，按目标协议注入自己的密钥。拒绝自动重定向。管理接口返回分类错误，推理 HTTP 错误不回传网关原始错误正文。
 - 已授权的本机进程和插件拥有相应用户权限。导出诊断信息前检查临时调试信息、项目路径、模型内容和工具输出。不要记录 API Key、密码、Cookie、验证码或认证请求正文。
+
+## 服务商拒绝与工具调用
+
+桌面配置在宿主进程中加载 `code2api-safety`。pi-ai 适配器读取 Chat Completions、Responses 和 Messages 的明确拒绝字段。HTTP 传输层从限定大小的 JSON 错误或网关 403 响应头中提取已知的策略标记。适配器将这次尝试标记为 `CONTENT_REFUSED`，桌面错误处理器会终止自动重试和渠道回退，待执行的工具调用也会被丢弃。普通空回复、超时和限流继续使用原有恢复策略。
+
+`ctx.tools.guard` 在主代理和子代理执行 `bash`、`pwsh` 和 `terminal_send` 前做最后一次检查。它只解析命令和参数中的字面值，不读文件、不查 DNS，也不展开环境变量的实际值。检查覆盖部分向远程主机传送凭据文件、批量尝试登录和发送洪泛流量的操作。回环地址沿用原有权限。拦截错误只报告类别，原始调用仍可能出现在正常会话记录中。
+
+检查不增加模型调用，也不扫描聊天文本。动态脚本、自定义插件和修改过的客户端都可能绕过它。托管接口需要在服务端独立执行策略。配套 Code2Api 网关使用 `X-Code2Api-Policy` 响应头，值为 `refused` 表示明确拒绝，`repeated_refusal` 表示短暂暂停重复提交相同请求。其他服务商无需支持此响应头。
+
+启用配套网关更新后，同一成员向同一 Chat Completions、Responses 或 Messages 接口提交字节完全相同的 POST 请求，在 60 秒内被明确拒绝 3 次，网关会暂停该请求 60 秒。暂停期间，网关在计费和转发前返回 403 和 `Retry-After`，重复提交不会延长暂停。计数器只在进程内存中保存成员编号、时间和带密钥的请求摘要，容量有上限，重启后清空，各实例独立计数。换接口或修改请求体会单独计数。
 
 ## 模型、限流与扩展
 
@@ -94,6 +114,7 @@ OpenAI Chat Completions 和 Responses 使用以 `/v1` 等版本路径结尾的 B
 ```sh
 pnpm run test:code2api
 pnpm run test:code2api:desktop
+pnpm run test:snapshot -t 'code2api-safety|deepseek-content-refusal'
 node code2api/tests/platforms.mjs
 pnpm exec vitest run packages/credentials/credentials-local/tests packages/llm/llm-pi-ai/tests packages/llm/llm-retry/tests packages/core/agent-default-model/tests packages/api/session-controller/tests/session-models.host.spec.ts
 pnpm run typecheck
@@ -107,6 +128,8 @@ pnpm run doc-sync
 测试模型只在测试中提供固定响应。平台检查仅解析六种目标依赖。发布前还要用隔离的成员测试环境核对密码加密、动态码、刷新轮换、退出撤销、额度、默认分组、首次选择及再次登录，并在目标系统验证安装、升级、启动及卸载。切勿将个人凭据或测试数据库打包。
 
 ## 构建系统安装程序
+
+在 GitHub Actions 选择 [Package Code2Api DSH](../.github/workflows/code2api-package.yml)，选择 `code2api` 分支并点击 **Run workflow**。三个系统并行打包。每个系统的产物包含 x64、ARM64 两份安装包和一份 `SHA256SUMS.txt`。请在七天内从该次运行页面下载。脚本不会修改标签或发布页。
 
 在 macOS 或 Linux 准备 Bash、Git、curl、npm、tar、unzip 和仓库开发依赖。先运行上述源码构建。按系统选择目标，处理器可取 `x64` 或 `arm64`。
 

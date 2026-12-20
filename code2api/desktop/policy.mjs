@@ -1,3 +1,7 @@
+/** The member site has a fixed destination independent of model endpoints. */
+export const HUB_ORIGIN = 'https://api.kelelega.top'
+export const HUB_URL = HUB_ORIGIN + '/hub'
+
 /** Only accept canonical HTTP loopback origins with a port assigned by the OS. */
 export function readyMessage(value) {
   if (value?.type !== 'code2api-ready' || typeof value.origin !== 'string'

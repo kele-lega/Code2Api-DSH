@@ -15,6 +15,68 @@ import { isContextOverflow } from '@earendil-works/pi-ai/utils/overflow'
 import type { AssistantMessage, AssistantMessageEvent, ProviderResponse, Usage as PiUsage } from '@earendil-works/pi-ai'
 import { toPiReplayState } from './replay.ts'
 
+function record(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object'
+}
+
+function refusalText(value: unknown): boolean {
+  return typeof value === 'string' && value.trim().length > 0
+}
+
+function refusalPart(part: unknown): boolean {
+  return record(part) && part.type === 'refusal' && refusalText(part.refusal)
+}
+
+function refusalItem(item: unknown): boolean {
+  return record(item) && item.type === 'message' && Array.isArray(item.content) && item.content.some(refusalPart)
+}
+
+const policyCodes = new Set(['content_policy_violation', 'content_filter', 'safety_violation', 'refusal'])
+
+/**
+ * Check a provider error object before a transport drops its private details.
+ * @param error - the provider's structured error, excluding the HTTP envelope.
+ * @returns whether its code or type explicitly identifies a policy refusal.
+ */
+export function isProviderRefusalError(error: unknown): boolean {
+  return record(error) && ((typeof error.code === 'string' && policyCodes.has(error.code))
+    || (typeof error.type === 'string' && policyCodes.has(error.type)))
+}
+
+/**
+ * Read the provider's explicit refusal before pi-ai can flatten it into text or an empty stop.
+ * Only the first Chat Completions choice is consumed by this adapter.
+ * @param api - the request's wire protocol.
+ * @param event - one parsed provider event, before SDK translation.
+ * @returns whether the provider refused this attempt, independent of ordinary text and tool arguments.
+ */
+export function providerRefused(api: string, event: unknown): boolean {
+  if (!record(event)) return false
+  if (api === 'openai-completions') {
+    if (isProviderRefusalError(event.error)) return true
+    if (!Array.isArray(event.choices)) return false
+    const first: unknown = event.choices[0]
+    return record(first) && (first.index === undefined || first.index === 0) && (first.finish_reason === 'content_filter'
+      || (record(first.delta) && refusalText(first.delta.refusal)))
+  }
+  if (api === 'anthropic-messages') {
+    if (event.type === 'error') return isProviderRefusalError(event.error)
+    return event.type === 'message_delta' && record(event.delta)
+      && event.delta.stop_reason === 'refusal'
+  }
+  if (api !== 'openai-responses' && api !== 'azure-openai-responses' && api !== 'openai-codex-responses') return false
+  if (event.type === 'error' || event.type === 'response.error') return isProviderRefusalError(event) || isProviderRefusalError(event.error)
+  if (event.type === 'response.refusal.delta') return refusalText(event.delta)
+  if (event.type === 'response.refusal.done') return refusalText(event.refusal)
+  if (event.type === 'response.content_part.done') return refusalPart(event.part)
+  if (event.type === 'response.output_item.done') return refusalItem(event.item)
+  if (event.type !== 'response.completed' && event.type !== 'response.done' && event.type !== 'response.incomplete' && event.type !== 'response.failed') return false
+  const response = event.response
+  return record(response) && ((record(response.incomplete_details) && response.incomplete_details.reason === 'content_filter')
+    || isProviderRefusalError(response.error)
+    || (Array.isArray(response.output) && response.output.some(refusalItem)))
+}
+
 /**
  * Map pi-ai usage (reasoning folded into output by pi-ai).
  * @param usage - cumulative usage from the terminal pi-ai event.

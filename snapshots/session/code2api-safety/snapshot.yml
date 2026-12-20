@@ -1,0 +1,7 @@
+version: 1
+scenario: code2api-safety
+profile: headless
+composition: default
+recording: authored
+header:
+  class: default

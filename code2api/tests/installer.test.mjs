@@ -31,6 +31,32 @@ test('installer names unambiguously select OS and CPU', () => {
   }
 })
 
+test('installers expose one graphical workbench without a terminal launcher', () => {
+  const read = path => readFileSync(new URL('../' + path, import.meta.url), 'utf8')
+  const desktop = read('installers/linux/code2api-dsh.desktop')
+  assert.deepEqual(desktop.match(/^(?:Exec|TryExec|Terminal|Actions)=.*$/gm), [
+    'Exec=/opt/code2api-dsh/code2api-desktop',
+    'TryExec=/opt/code2api-dsh/code2api-desktop',
+    'Terminal=false',
+  ])
+  const deb = read('installers/linux/package.sh')
+  assert.equal(deb.match(/\/usr\/share\/applications\//g)?.length, 1)
+  assert.doesNotMatch(deb, /\/usr\/bin\/code2api-dsh/)
+  const setup = read('installers/windows/setup.nsi')
+  assert.deepEqual(setup.match(/CreateShortcut\s+.*$/gmi), [
+    'CreateShortcut "$SMPROGRAMS\\${APP}.lnk" "$INSTDIR\\program\\Code2ApiDSH.exe"',
+  ])
+  assert.match(setup, /!define MUI_FINISHPAGE_RUN "\$INSTDIR\\program\\Code2ApiDSH\.exe"/)
+  const mac = read('installers/macos/package.sh')
+  assert.match(mac, /CFBundleExecutable -string "\$name"/)
+  assert.match(mac, /--install-location \/Applications/)
+  assert.doesNotMatch(mac, /\.command\b|Terminal\.app/)
+  const main = read('desktop/main.mjs')
+  assert.match(main, /app\.requestSingleInstanceLock\(\)/)
+  assert.match(main, /app\.on\('second-instance', \(\) => bringForward\(main\)\)/)
+  assert.match(main, /spawn\(node,\[script,'--managed'\], \{[^}]*windowsHide:true,[^}]*stdio:\['pipe','ignore','ignore','ipc'\]/)
+})
+
 test('offline build requires the release version and a pinned npm graph', () => {
   const lock = json('runtime/package-lock.json')
   assert.equal(json('runtime/package.json').version, version)

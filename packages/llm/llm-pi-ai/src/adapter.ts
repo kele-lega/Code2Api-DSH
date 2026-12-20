@@ -68,10 +68,12 @@ import { resolveProfiles, type PiAiProviderProfile, type ResolvedPiAiProviderPro
 import { requestImageTarget, toPiContext } from './context.ts'
 import { resolveImageRequestBudget } from './image-policy.ts'
 import { conversationUpdates, createModels, getSupportedThinkingLevels } from './models.ts'
-import { toStreamChunks } from './stream.ts'
+import { isProviderRefusalError, providerRefused, toStreamChunks } from './stream.ts'
 import { bindThinkingToPrefix } from './prefix-binding.ts'
 import type { PrefixDigests } from './prefix-binding.ts'
 import type { PiAiRequestHeaderContext } from './types.ts'
+
+const REFUSAL_MESSAGE = 'The model provider declined this request under its safety policy.'
 
 /**
  * Initially active declaration added to an Anthropic request whose projected
@@ -126,8 +128,14 @@ export interface PiAiAdapterOptions {
    * @returns headers to pass to pi-ai after applying Harness attribution.
    */
   prepareHeaders?: (request: PiAiRequestHeaderContext, headers: Headers) => Headers
-  /** Bind an HTTP transport to the same immutable route snapshot as the credential. WebSockets bypass Fetch. */
-  resolveFetch?: (provider: string, profile: ResolvedPiAiProviderProfile) => typeof fetch
+  /**
+   * Bind an HTTP transport to this call's route snapshot. WebSockets bypass Fetch.
+   * A transport that sanitizes errors can report an explicit refusal before
+   * dropping the response body. Only a fixed public message may be passed.
+   */
+  resolveFetch?: (provider: string, profile: ResolvedPiAiProviderProfile, reportRefusal: (message: string) => void) => typeof fetch
+  /** Public guidance shown when a stream carries an explicit provider refusal. */
+  refusalMessage?: string
   /** Resolve the optional durable attachment service at request time. */
   resolveAttachments?: () => AttachmentStore | undefined
   /** Bridge one attachment reference into the current model-tool execution world. */
@@ -301,6 +309,15 @@ function requestHeaders(
  * restart; model descriptors come from the collection those profiles built.
  */
 export class PiAiAdapter extends LlmAdapter {
+  /**
+   * Recognize a typed refusal before a custom transport discards the provider error body.
+   * @param error - the structured error object inside the provider's response.
+   * @returns whether a provider error code or error type indicates a safety refusal.
+   */
+  static isRefusalError(error: unknown): boolean {
+    return isProviderRefusalError(error)
+  }
+
   /**
    * Validate and snapshot a complete set of HTTP routes owned by an independent adapter.
    * @param routes - profiles indexed by the provider ids registered with the LLM service.
@@ -497,6 +514,7 @@ export class PiAiAdapter extends LlmAdapter {
       : AbortSignal.any([options.signal, consumer.signal])
     const streamIdleTimeoutMs = profile.streamIdleTimeoutMs
     using watchdog = idleWatchdog(upstream, streamIdleTimeoutMs, 'LLM_STREAM_IDLE_TIMEOUT')
+    let refusal: string | undefined
 
     try {
       const containsImage = options.messages.some(message => contentHasImage(message.content))
@@ -531,8 +549,13 @@ export class PiAiAdapter extends LlmAdapter {
       let lastResponse: ProviderResponse | undefined
       const events = snapshot.models.streamSimple(model, context, {
         ...profileOptions(profile, reasoning, apiKey),
-        ...this.config.resolveFetch === undefined ? {} : { fetch: this.config.resolveFetch(options.provider, profile) },
+        ...this.config.resolveFetch === undefined ? {} : {
+          fetch: this.config.resolveFetch(options.provider, profile, (message) => { refusal = message }),
+        },
         onResponse: (response) => { lastResponse = response },
+        onProviderStreamEvent: (event) => {
+          if (refusal === undefined && providerRefused(model.api, event)) refusal = this.config.refusalMessage ?? REFUSAL_MESSAGE
+        },
         ...options.temperature === undefined ? {} : { temperature: options.temperature },
         ...options.maxTokens === undefined ? {} : { maxTokens: options.maxTokens },
         ...options.sessionId === undefined ? {} : { sessionId: String(options.sessionId) },
@@ -549,6 +572,13 @@ export class PiAiAdapter extends LlmAdapter {
             exhausted = true
             return
           }
+          // Keep the provider's usage. A refused attempt must never commit a partial tool call.
+          if (refusal !== undefined && result.value.type === 'finish' && !options.signal?.aborted) {
+            yield { type: 'finish', reason: { kind: 'error', failure: {
+              code: 'CONTENT_REFUSED', message: refusal,
+            } } }
+            return
+          }
           yield result.value
         }
       } finally {
@@ -561,6 +591,9 @@ export class PiAiAdapter extends LlmAdapter {
         }
       }
     } catch (error: unknown) {
+      if (refusal !== undefined && !options.signal?.aborted) {
+        throw new LlmError(refusal, 'CONTENT_REFUSED', { cause: error })
+      }
       if (timeoutOf(watchdog.signal, 'LLM_STREAM_IDLE_TIMEOUT') !== undefined) {
         throw new LlmError(`pi-ai stream idle timeout after ${streamIdleTimeoutMs}ms`, 'TIMEOUT', { cause: error })
       }

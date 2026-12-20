@@ -6,77 +6,14 @@ import { join } from 'node:path'
 import { generateKeyPairSync, privateDecrypt } from 'node:crypto'
 import { Hub, passwordFields } from '../lib/hub.js'
 import { request, retryDelay } from '../lib/http.js'
-import { Manager } from '../lib/manager.js'
-import { HUB, normalize } from '../lib/domain.js'
+import { credentials, mockHub, setup } from './member-fixture.mjs'
+import { normalize } from '../lib/domain.js'
 import { Vault } from '../lib/vault.js'
 import { parseModels, profileFor, transport } from '../lib/providers.js'
 
 const signal = new AbortController().signal
 const now = Math.floor(Date.now()/1000)
-const initial = () => ({ version:1, device:'aabbcc112233', routes:[], skip:false })
 const json = data => Response.json({ success:true, data })
-function mockHub(options = {}) {
-  const calls = []
-  let created = false
-  let name
-  const session = refresh => Response.json({success:true, data:{
-    user:{id:refresh && options.mismatch ? 2 : 1, username:'tester'},
-    session:{sid:'test-session',expires_at:now + 500},
-    access_token:'short-lived-token', access_expires_at:now + 300,
-  }},{headers:{'set-cookie':'hub_new_api_refresh=test-session.' + (refresh?'rotated':'first') + '; Path=/api/user/auth; Secure; HttpOnly'}})
-  const send = async (url,init)=>{
-    const {pathname} = new URL(url)
-    assert.equal(new URL(url).origin,HUB)
-    assert.equal(init.redirect,'manual')
-    const h = init.headers
-    calls.push({path:pathname,cookie:h.get('cookie'),auth:h.get('authorization')})
-    if (pathname === '/api/status') return json({quota_per_unit:500000,quota_display_type:'USD',turnstile_check:false})
-    if (pathname === '/api/user/login/encryption-key') return json({enabled:false})
-    if (pathname === '/api/user/login') return options.mfa ? json({require_verification:true,flow_token:'hidden-flow',expires_at:now+60,
-      methods:[{method:'2fa',available:true}]}) : session(false)
-    if (pathname === '/api/user/login/verify') {
-      assert.deepEqual(JSON.parse(init.body),{flow_token:'hidden-flow',method:'2fa',code:'123456'})
-      return session(false)
-    }
-    if (pathname === '/api/user/auth/refresh') return session(true)
-    if (pathname === '/api/user/auth/logout') return json(null)
-    if (pathname === '/v1/models') {
-      assert.equal(h.get('authorization'),'Bearer sk-test-member')
-      assert.equal(h.has('cookie'),false)
-      return Response.json({data:options.models ?? [{id:'catalog-entry'}]})
-    }
-    assert.equal(h.get('authorization'),'Bearer short-lived-token')
-    assert.equal(h.has('cookie'),false)
-    if (pathname === '/api/hub/self/overview') return json({
-      me:{id:1,quota:123456,concurrent:5,access:['a','b']},pools:{a:{enabled:true,ratio:1},b:{enabled:false,ratio:1}},
-      usage:{total:{count:9,tokens:11,quota:19}},limited:false,
-    })
-    if (pathname === '/api/token/search' && !created) return json({items:[]})
-    if (pathname === '/api/token/search') return json({items:[{
-      user_id:options.badOwner?2:1, name, group:'a', id:17, status:1,expired_time:-1,unlimited_quota:true,remain_quota:0,
-    }]})
-    if (pathname === '/api/token/') {
-      name=JSON.parse(init.body).name
-      created=true
-      if (options.lostPost) throw new TypeError('disconnected')
-      return json(null)
-    }
-    if (pathname === '/api/token/17/key') return json({key:'test-member'})
-    assert.fail('unexpected request')
-  }
-  return {send,calls}
-}
-
-async function setup(send, state=initial(), children) {
-  const store = {state,read:async()=>store.state,write:newState=>{store.state=newState}}
-  let selected={provider:'deepseek-official',model:'deepseek-flash'}
-  const runtime={children,replace:()=>{},current:()=>selected, select:async(provider,model)=>{selected={provider,model}}}
-  const manager=new Manager(store,runtime,send)
-  await manager.start()
-  const run=(action,rest={})=>manager.dispatch({action,...rest},signal)
-  return {run,store,manager}
-}
-const credentials={username:'tester',password:'dummy-password'}
 
 test('MFA flow, device-specific key reconciliation and refresh never expose credentials in management responses',async()=>{
   const {send,calls}=mockHub({mfa:true,lostPost:true})
@@ -190,6 +127,42 @@ test('transport pins exact path, strips foreign headers and sanitizes upstream e
   assert.equal(res.headers.get('retry-after'),'15')
   assert.equal(res.headers.has('x-api-key'),false)
   assert.doesNotMatch(await res.text(),/member-secret/)
+})
+test('gateway policy replies preserve a safe explanation without echoing headers or upstream details',async()=>{
+  const r={base:'https://one.example/v1',protocol:'openai-completions',key:'fixture',options:{}}
+  for(const [value,expected] of [['refused','CONTENT_REFUSED'],['repeated_refusal','REPEATED_REFUSAL'],['unknown','DENIED']]){
+    const fn=transport(r,signal,async()=>{},async()=>new Response('private detail',{
+      status:403,headers:{'x-code2api-policy':value,'retry-after':'55'},
+    }))
+    const res=await fn(r.base+'/chat/completions',{method:'POST'})
+    assert.equal(res.status,403)
+    const data=await res.json()
+    assert.equal(data.error.type,expected)
+    assert.doesNotMatch(data.error.message,/private detail/)
+    assert.equal(res.headers.get('retry-after'),'55')
+  }
+})
+test('only bounded typed API errors report a refusal to the current attempt',async()=>{
+  const r={base:'https://one.example/v1',protocol:'openai-responses',key:'fixture',options:{}}
+  const typed=JSON.stringify({error:{type:'content_filter',message:'private detail'}})
+  for (const [body,status,expected] of [
+    [typed,503,'CONTENT_REFUSED'],
+    [' '.repeat(65537)+typed,503,'SERVER'],
+    ['{"error":{"code":"refusal"',503,'SERVER'],
+    [JSON.stringify({error:{message:'refusal content_filter'}}),429,'RATE'],
+    [JSON.stringify({error:{type:'permission_error'}}),403,'DENIED'],
+  ]) {
+    const reported=[]
+    const fn=transport(r,signal,async()=>{},async()=>new Response(body,{
+      status,headers:{'content-type':'application/json; charset=utf-8'},
+    }),message=>reported.push(message))
+    const res=await fn(r.base+'/responses',{method:'POST'})
+    assert.equal(res.status,expected==='CONTENT_REFUSED'?403:status)
+    const data=await res.json()
+    assert.equal(data.error.type,expected)
+    assert.deepEqual(reported,expected==='CONTENT_REFUSED'?[data.error.message]:[])
+    assert.doesNotMatch(data.error.message,/private detail/)
+  }
 })
 test('metadata handles 429, retry deadlines, cancellation and invalid payloads',async()=>{
   let n=0
@@ -332,7 +305,7 @@ test('subagent defaults honor revisions, valid catalog entries, disabled provide
     },
   }
   const options={models:[{id:'main'},{id:'agent'}]}
-  const {run}=await setup(mockHub(options).send,initial(),children)
+  const {run}=await setup(mockHub(options).send,undefined,children)
   await run('login',credentials)
   const {focus:id}=await run('connect',{group:'a'})
   await run('select',{id,model:'main'})

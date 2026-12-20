@@ -7,6 +7,7 @@ export interface AccountSnapshot {
   initial: string
   heading: string
   settings: string
+  hub: { url: string, label: string, title: string }
   start: string
   manage: string
   advanced: string

@@ -1,12 +1,19 @@
+import { HUB_ORIGIN, HUB_URL } from '../desktop/policy.mjs'
+
 /** The account dialog is a single, disposable owner shared by the sidebar, settings and composer slots. */
 export function mountPanel(locale, setLocale) {
   const host = document.createElement('div')
   host.id = 'code2api'
+  const stylesheet = document.createElement('link')
+  stylesheet.rel = 'stylesheet'
+  stylesheet.href = '/code2api/ink.css'
+  document.head.append(stylesheet)
   document.body.prepend(host)
   const root = host.attachShadow({ mode: 'open' })
   root.innerHTML = `<link rel="stylesheet" href="/code2api/panel.css">
     <dialog aria-labelledby="title">
-      <header><img class="mark" width="24" height="24" src="/code2api/icon.svg" alt=""><strong>Code2Api</strong>
+      <header><span class="mark" aria-hidden="true"></span><strong>Code2Api</strong>
+      <a data-code2api-hub href="${HUB_URL}" target="_blank" rel="noopener noreferrer"><span></span> <span aria-hidden="true">↗</span></a>
       <button data-do="language"></button><button data-do="close"></button></header>
       <main></main><div id="alert" role="alert"></div>
       <div id="busy" role="status" hidden></div><footer></footer>
@@ -23,7 +30,7 @@ export function mountPanel(locale, setLocale) {
   const title = (name, desc) => `<h1 id="title">${esc(name)}</h1><p>${esc(desc)}</p>`
   const field = (key, text, props, value = '') => `<label>${text}<input name="${key}" ${props} value="${esc(value)}"></label>`
   const select = (key, text, options) => `<label>${text}<select name="${key}">${options}</select></label>`
-  const link = (path, text) => `<a href="https://api.kelelega.top/${path}" target="_blank" rel="noopener noreferrer">${text} ↗</a>`
+  const link = (path, text) => `<a href="${HUB_ORIGIN}/${path}" target="_blank" rel="noopener noreferrer">${text} ↗</a>`
   const presets = [
     ['OpenAI', 'https://api.openai.com/v1', 'openai-responses'],
     ['DeepSeek', 'https://api.deepseek.com/v1', 'openai-completions'],
@@ -67,6 +74,12 @@ export function mountPanel(locale, setLocale) {
     $('#alert').textContent = text
     if (text) $('#alert').scrollIntoView({ block:'nearest' })
   }
+  function startChat() {
+    dialog.close()
+    // The sign-in button disappears once a model is available. Return focus to the main draft.
+    const editor = document.querySelector('[data-slot="main.conversation"] [data-composer-input="true"][contenteditable="true"]')
+    if (editor && !editor.closest('[inert],[hidden],[aria-hidden="true"]')) editor.focus({ preventScroll:true })
+  }
   function publish() {
     const r = selectedRoute()
     const name = data.account?.name
@@ -81,6 +94,11 @@ export function mountPanel(locale, setLocale) {
       title, detail: connected ? detail : t('本机连接不可用','Local connection unavailable'),
       tip: r ? [title,t('新会话','New chats'),detail,data.selected.model,status].join(' · ') : title,
       start: r ? '' : start, settings: t('账号与模型','Accounts and models'),
+      hub: {
+        url: HUB_URL,
+        label: t('进入中转站','Open hub'),
+        title: t('在独立窗口打开 Code2Api 中转站','Open the Code2Api hub in a separate window'),
+      },
       manage: t('管理渠道与高级设置','Providers and advanced settings'),
       advanced: t('高级设置','Advanced settings'),
       chooseModel: t('请先在右侧选择可用的会话模型','Select an available model before sending'),
@@ -88,6 +106,9 @@ export function mountPanel(locale, setLocale) {
       routes: data.routes.map(route=>route.id),
       heading: t('今天想做什么？','What shall we build?'),
     }
+    const hub = $('header [data-code2api-hub]')
+    hub.querySelector('span').textContent = snapshot.hub.label
+    hub.title = snapshot.hub.title
     for (const notify of listeners) notify()
   }
   async function api(action, params = {}) {
@@ -150,6 +171,7 @@ export function mountPanel(locale, setLocale) {
     if (levels.length) out.reasoning = levels
     return out
   }
+  const setupNote = () => t('连接时会复用或创建本机密钥，共用账号额度，无独立限额和到期日。','Setup reuses or creates a device key. It shares your account credit with no separate cap or expiry.')
   function login() {
     if (data.pending) return title(t('验证身份','Verify sign-in'), t('请输入验证器生成的动态码。','Enter your authenticator code.')) +
       `<form id="verify">${field('code',t('验证码','Code'),'required autocomplete="one-time-code" inputmode="numeric"')}
@@ -158,6 +180,11 @@ export function mountPanel(locale, setLocale) {
       `<form id="login">
         ${field('username',t('登录账号','Username'),'autocomplete="username" required maxlength="72"')}
         ${field('password',t('密码','Password'),'autocomplete="current-password" required type="password" maxlength="1024"')}
+        <div class="setup">
+          <label class="check"><input name="quickStart" type="checkbox" checked aria-describedby="setup-note">
+            ${t('登录后自动选择分组和模型','Set up my group and model automatically')}</label>
+          <p id="setup-note">${setupNote()}</p>
+        </div>
         ${submit(t('登录','Sign in'))}
         <div class="row">${link('sign-up',t('注册账号','Create account'))}<p>${t('密码仅用于本次登录','Password is never saved')}</p></div>
       </form><div class="split"></div>
@@ -166,14 +193,16 @@ export function mountPanel(locale, setLocale) {
   function groups() {
     const s = data.summary
     const head = title(t('选择默认分组','Choose a default group'), data.account.name + ' · api.kelelega.top')
-    if (!s) return head
-    const current = selectedRoute()?.group ?? data.preferredGroup
-    if (!s.pools.length) return head + `<p class="tip">${t('当前账号没有可用分组，请联系管理员。','No groups are available. Contact your administrator.')}</p>`
+    const setup = button('quickStart',t('自动配置分组和模型','Set up automatically'),'secondary')
+    if (!s) return head + `<div class="stack"><p>${setupNote()}</p>${setup}</div>`
+    const current = selectedRoute()?.group ?? data.preferredGroup ?? s.defaultGroup
+    if (!s.pools.length) return head + `<div class="stack"><p class="tip">${t('当前账号没有可用的对话分组，请联系管理员。','No chat groups are available. Contact your administrator.')}</p></div>`
+    if (s.quota <= 0) return head + `<div class="stack"><p class="danger">${t('账号余额不足，请补充额度后重试。','Add credit to your account and try again.')}</p>${setup}</div>`
     return head + `<form id="connect">
       ${select('group',t('默认分组','Default group'),s.pools.map(p=>option(p.group,p.name + '  ·  ×' + p.ratio,current)).join(''))}
       <p>${t('可用余额','Available balance')} · ${esc(money(s.quota,s))}　${link('hub?view=models', t('查看价格','Pricing'))}</p>
       <p class="tip">${t('将为这个分组复用或创建本机专属密钥，使用账号额度，无独立限额和到期日。','Use or create a device key for this group. It shares your account credit and has no separate cap or expiry.')}</p>
-      ${submit(t('继续','Continue'))}</form>`
+      ${submit(t('继续','Continue'))}</form>${data.routes.some(r=>r.group)?'':'<div class="stack">'+setup+'</div>'}`
   }
   function chooseDefault() {
     const r = focused() ?? data.routes.find(route => route.group) ?? data.routes[0]
@@ -389,6 +418,7 @@ export function mountPanel(locale, setLocale) {
   async function act(action, values = {}) {
     if (action === 'cancel') { controller?.abort(); return }
     if (controller || disposed) return
+    const signingIn = ['login-submit','verify','quickStart'].includes(action)
     if (['modelTab','childTab','networkTab'].includes(action)) {
       if (action !== tab && discardChanges()) { tab = action; render('advanced') }
       return
@@ -415,12 +445,17 @@ export function mountPanel(locale, setLocale) {
           await api('summary')
           if (dialog.open) render(view)
         }
-      } else if (action === 'login-submit' || action === 'verify') {
-        const method = action === 'verify' ? 'verify' : 'login'
+      } else if (signingIn) {
+        const method = action === 'login-submit' ? 'login' : action
+        if (method === 'login') values.quickStart = values.quickStart === 'on'
         for (const input of main.querySelectorAll('input[type=password],input[name=code]')) input.value = ''
         await api(method, values)
         if (data.pending) render('login')
-        else { render('groups'); await api('summary'); render('groups') }
+        else if (data.ready) startChat()
+        else {
+          if (!data.summary) await api('summary')
+          render('groups')
+        }
       } else if (['account','summary','groups'].includes(action)) {
         const next = action === 'groups' ? 'groups' : 'account'
         render(next)
@@ -428,7 +463,7 @@ export function mountPanel(locale, setLocale) {
         render(next)
       } else if (action === 'connect') {
         await api('connect', values)
-        if (data.resumed) dialog.close()
+        if (data.resumed) startChat()
         else render('default')
       } else if (action === 'refresh' || action === 'save') {
         if (action === 'save') await api('save',{draft:draft(values)})
@@ -480,7 +515,8 @@ export function mountPanel(locale, setLocale) {
         $('#probe-result').textContent = t('已连接，模型数量 ','Connected, models ') + probe.models.length + ' · ' + probe.ms + ' ms'
       } else if (action === 'select') {
         await api('select', {id:focusId,model:values.model})
-        dialog.close()
+        if (view === 'default') startChat()
+        else dialog.close()
       } else if (['reset','logout','remove'].includes(action)) {
         const warning = action === 'reset' ? t('退出并清除本机定制渠道与模型偏好？原生配置、聊天记录和服务器密钥会保留。','Sign out and reset local providers and model preferences? Native settings, chats and server keys stay intact.')
           : t('仅清除本机对应的登录或渠道。服务器密钥仍会保留。继续吗？','Clear this local login or provider? Server keys will remain.')
@@ -492,12 +528,16 @@ export function mountPanel(locale, setLocale) {
       }
     } catch (e) {
       if (disposed) return
-      if (controller.signal.aborted) { message(t('操作已取消，请刷新核对结果。','Cancelled. Refresh to check the result.')); return }
       if (action === 'init') { connected = false; publish(); return }
-      if (action === 'refresh' || ['EXPIRED','LOGOUT','CONFLICT'].includes(e.code)) {
+      const cancelled = controller.signal.aborted
+      if (signingIn || action === 'refresh' || ['EXPIRED','LOGOUT','CONFLICT'].includes(e.code)) {
+        // Session persistence may have finished before catalog discovery failed or was cancelled.
+        if (cancelled) controller = new AbortController()
         try { await api('status') } catch { connected = false; publish() }
-        render(landing())
+        if (disposed) return
+        if (!signingIn || data.account || data.pending !== (action === 'verify') || action === 'quickStart') render(landing())
       }
+      if (cancelled) { message(t('操作已取消，请核对当前设置。','Cancelled. Check your current settings.')); return }
       if (!dialog.open) render(landing())
       message(e.message)
     } finally {
@@ -578,6 +618,7 @@ export function mountPanel(locale, setLocale) {
       controller?.abort()
       observer.disconnect()
       dialog.close()
+      stylesheet.remove()
       host.remove()
       listeners.clear()
     },

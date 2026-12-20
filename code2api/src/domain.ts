@@ -10,6 +10,8 @@ export const errors = {
   EXPIRED: '登录已失效，请重新登录 Code2Api。',
   VERIFY: '需要网站验证。请在工作台核对登录方式，或使用个人密钥添加第三方渠道。',
   DENIED: '没有访问权限。请核对分组、模型授权和余额。',
+  CONTENT_REFUSED: '模型服务商已拒绝本次请求。你可以继续其他任务。',
+  REPEATED_REFUSAL: '模型服务商已多次拒绝相同请求，暂时停止重复提交。其他任务不受影响。',
   RATE: '请求过多。请等待现有任务结束或按服务商的限流时间稍后重试。',
   TIMEOUT: '连接超时。请检查网络或在高级设置提高超时时间。',
   NETWORK: '无法连接。请检查网络、证书和服务地址。',
@@ -43,11 +45,16 @@ export function reported(error: unknown): Problem {
 export const protocol = z.enum(['openai-completions', 'openai-responses', 'anthropic-messages'])
 export const label = z.string().trim().min(1).max(72).regex(/^[^\p{Cc}\p{Cf}]+$/u)
 export const modelId = z.string().trim().min(1).max(220).regex(/^[^\s\p{Cc}\p{Cf}?#\\]+$/u)
+/** Exclude dedicated non-chat endpoints from group selection and the chat catalog. */
+export function chatModelId(id: string) {
+  return !/(?:^|[-_./])(embedding[s]?|image[s]?|audio|tts|whisper|video|moderation|rerank)(?:$|[-_./])/i.test(id)
+}
 export const secret = z.string().trim().min(1).max(8192).regex(/^[!-~]+$/)
 export const model = z.object({
   id: modelId, context: z.int().positive().max(100_000_000).optional(),
   outputLimit: z.int().positive().max(100_000_000).optional(),
   image: z.boolean().optional(), tools: z.boolean().optional(), streaming: z.boolean().optional(),
+  responses: z.boolean().optional(),
   reasoning: z.array(z.enum(['minimal','low','medium','high','xhigh'])).optional(),
 })
 export type Model = z.infer<typeof model>

@@ -21,7 +21,6 @@ cp -a payload "$root/opt/code2api-dsh"
 chmod -R u+rwX,go+rX,go-w "$root/opt"
 # Chromium's setuid sandbox is used on systems that restrict unprivileged user namespaces.
 chmod 4755 "$root/opt/code2api-dsh/chrome-sandbox"
-install -Dm755 code2api-dsh "$root/usr/bin/code2api-dsh"
 install -Dm644 code2api-dsh.desktop "$root/usr/share/applications/code2api-dsh.desktop"
 install -Dm644 code2api-dsh.png "$root/usr/share/icons/hicolor/256x256/apps/code2api-dsh.png"
 install -Dm644 payload/app/LICENSE "$root/usr/share/doc/code2api-dsh/copyright"

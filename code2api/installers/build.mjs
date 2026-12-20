@@ -15,7 +15,7 @@ const version = json(join(source, '../package.json')).version
 const names = { darwin: 'macOS', linux: 'Linux', win: 'Windows' }
 const extensions = { darwin: 'pkg', linux: 'deb', win: 'exe' }
 const recipes = { darwin: ['package.sh'], win: ['setup.nsi', 'package.sh'],
-  linux: ['code2api-dsh', 'code2api-dsh.desktop', 'package.sh'] }
+  linux: ['code2api-dsh.desktop', 'package.sh'] }
 
 /** Keep filenames unambiguous in GitHub's alphabetical asset list. */
 export function artifact(id) {

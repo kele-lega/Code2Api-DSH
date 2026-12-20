@@ -6,8 +6,10 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { ModelDirectoryState } from '@deepseek-ai/dsh-client-ui-model-selection/client'
+import { IconGlobeOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { mountPanel, type AccountSnapshot, type Selection } from '../../../public/panel.js'
+import { registerBackgroundSettings } from './BackgroundSettings.tsx'
 import styles from './workbench.module.css'
 
 export const inject = ['slots','modelDirectories','conversation','locale','remote']
@@ -21,7 +23,7 @@ interface Controls {
 type ModelControls = Controls & { useCatalog: UseSnapshot<ModelDirectoryState> }
 
 function Mark({ size }: { size: number }) {
-  return <img src="/code2api/icon.svg" className={styles.mark} width={size} height={size} alt="" />
+  return <span aria-hidden="true" className={styles.mark} style={{ width: size, height: size }} />
 }
 
 function Brand() {
@@ -35,7 +37,7 @@ function Heading({ useAccount }: Controls) {
 
 function Account({ wide, useAccount, open }: Controls & { wide: boolean }) {
   const state = useAccount(s => s)
-  return <button type="button" className={styles.account} data-code2api-account="" data-wide={wide}
+  const account = <button type="button" className={styles.account} data-code2api-account="" data-wide={wide}
     title={state.tip} aria-label={state.title + ' · ' + state.detail} onClick={open}>
     <span className={styles.avatar} data-verified={state.checked} aria-hidden="true">{state.initial ||
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round">
@@ -48,6 +50,14 @@ function Account({ wide, useAccount, open }: Controls & { wide: boolean }) {
       <path d="m8 9 4-4 4 4m-8 6 4 4 4-4" />
     </svg></>}
   </button>
+  return <div className={styles.memberActions}>
+    {account}
+    <a className={styles.hub} data-code2api-hub="" data-wide={wide}
+      href={state.hub.url} target="_blank" rel="noopener noreferrer" title={state.hub.title} aria-label={state.hub.label}>
+      <IconGlobeOutlineRegular size={16} />
+      {wide && <><span>{state.hub.label}</span><span aria-hidden="true">↗</span></>}
+    </a>
+  </div>
 }
 
 // Only the empty catalog hides its neighboring selector. Keep other composers independent.
@@ -100,6 +110,7 @@ export function apply(ctx: Context) {
   ctx.on('locale/change', snapshot => panel.language(snapshot.active))
   ctx.remote.$on('llm/adapters-updated', () => panel.refresh())
   ctx.effect(() => panel.dispose)
+  registerBackgroundSettings(ctx)
   const inject = () => ({ hooks: { account: panel.store }, open: panel.open, advanced: panel.advanced })
   ctx.slots.inject('sidebar.brand.mark', () => ctx.slots.register({ name: 'sidebar.brand.mark' }, Mark))
   ctx.slots.inject('sidebar.brand.name', () => ctx.slots.register({ name: 'sidebar.brand.name' }, Brand))

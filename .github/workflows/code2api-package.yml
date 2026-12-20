@@ -1,0 +1,86 @@
+name: Package Code2Api DSH
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DSH_TELEMETRY_DISABLED: '1'
+  DSH_EXPERIMENTAL_TYPESCRIPT_COMPILER: ${{ vars.DSH_EXPERIMENTAL_TYPESCRIPT_COMPILER }}
+
+jobs:
+  installers:
+    name: ${{ matrix.platform }} · x64 + arm64
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macOS
+            target: darwin
+            runner: macos-latest
+          - platform: Linux
+            target: linux
+            runner: ubuntu-24.04
+          - platform: Windows
+            target: win
+            runner: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: 24.24.0
+          package-manager-cache: false
+      - uses: pnpm/action-setup@v5.0.0
+      - name: Build and test the desktop app
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run build:code2api
+          pnpm --dir code2api test
+      - name: Build and verify both installers
+        shell: bash
+        env:
+          SYSTEM: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/installers"
+          mkdir "$out"
+          for arch in x64 arm64; do
+            target="$SYSTEM-$arch"
+            if [[ $SYSTEM == win ]]; then
+              # Use the Debian NSIS build with the amd64-unicode installer stub.
+              pnpm run installer:code2api --target "$target" --prepare-only --out "$RUNNER_TEMP/stage"
+              stage="$RUNNER_TEMP/stage/$target"
+              docker run --rm -v "$stage:/build" -w /build debian:trixie-slim bash -euc '
+                apt-get update -qq
+                apt-get install -y --no-install-recommends nsis
+                bash package.sh
+              '
+              asset=$(cat "$stage/asset.txt")
+              (cd "$stage" && shasum -a 256 "$asset") > "$out/$asset.sha256"
+              mv "$stage/$asset" "$out/"
+            else
+              pnpm run installer:code2api --target "$target" --out "$out"
+            fi
+          done
+          cd "$out"
+          cat Code2Api-DSH-*.sha256 > SHA256SUMS.txt
+          test "$(wc -l < SHA256SUMS.txt)" -eq 2
+          shasum -a 256 -c SHA256SUMS.txt
+      - name: Upload installers and checksums
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: Code2Api-DSH-${{ matrix.platform }}
+          path: |
+            ${{ runner.temp }}/installers/*.pkg
+            ${{ runner.temp }}/installers/*.deb
+            ${{ runner.temp }}/installers/*.exe
+            ${{ runner.temp }}/installers/SHA256SUMS.txt
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

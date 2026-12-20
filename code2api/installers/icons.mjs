@@ -34,8 +34,10 @@ function chunk(name, bytes) {
 /** Render the workbench mark with the upstream desktop build's pinned sharp. */
 export async function icons(out, os) {
   const sharp = desktop('sharp')
-  const svg = readFileSync(new URL('./icon.svg', import.meta.url))
-  const frame = size => sharp(svg).resize(size, size).ensureAlpha()
+  const seal = readFileSync(new URL('../public/seal.webp', import.meta.url))
+  // The website uses the seal's alpha channel as a vermilion mask.
+  const frame = size => sharp(seal).resize(size, size, { fit: 'fill' }).ensureAlpha()
+    .linear([0, 0, 0, 1], [193, 53, 31, 0])
   const png = size => frame(size).png().toBuffer()
   writeFileSync(join(out, 'mark.png'), await png(128))
   if (os === 'win') {

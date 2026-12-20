@@ -11,13 +11,13 @@ export function classify(status: number): Code {
   return 'FORMAT'
 }
 
-async function boundedJson(res: Response): Promise<unknown> {
+export async function boundedJson(res: Response, limit = 8 * 1024 * 1024): Promise<unknown> {
   if (!res.body) return fail('FORMAT')
   const blocks: Uint8Array[] = []
   let bytes = 0
   for await (const chunk of res.body) {
     bytes += chunk.length
-    if (bytes > 8 * 1024 * 1024) fail('FORMAT')
+    if (bytes > limit) fail('FORMAT')
     blocks.push(chunk)
   }
   try { return JSON.parse(Buffer.concat(blocks).toString('utf8')) }

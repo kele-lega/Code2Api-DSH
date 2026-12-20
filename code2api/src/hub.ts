@@ -1,6 +1,6 @@
 import { createCipheriv, createHash, createPublicKey, publicEncrypt, randomBytes } from 'node:crypto'
 import { z } from 'zod'
-import { HUB, fail, label, secret, session, type Session, type Code, Problem } from './domain.ts'
+import { HUB, chatModelId, fail, label, secret, session, type Session, type Code, Problem } from './domain.ts'
 import { request } from './http.ts'
 
 const envelope = z.object({ success: z.boolean(), data: z.unknown().optional() })
@@ -18,16 +18,19 @@ const challenge = z.object({
   methods: z.array(z.object({ method: z.string(), available: z.boolean() })),
 })
 const overview = z.object({
-  me: z.object({ id: z.int(), quota: z.number(), concurrent: z.number(), access: z.array(label).nullable() }),
-  pools: z.record(z.string(), z.object({ name: z.string().optional(), ratio: z.number(), enabled: z.boolean() })),
+  me: z.object({ id: z.int(), quota: z.number(), concurrent: z.number(), access: z.array(label).nullable(), group: z.string().optional() }),
+  pools: z.record(z.string(), z.object({
+    name: z.string().optional(), ratio: z.number(), enabled: z.boolean(), models: z.array(z.string()).nullish(),
+  })),
   usage: z.object({ total: z.object({ count: z.number(), tokens: z.number(), quota: z.number() }) }),
   limited: z.boolean(), day: z.string().optional(),
   limits: z.object({ daily: z.number(), monthly: z.number(), minute: z.number() }).optional(),
 })
-const list = z.object({ items: z.array(z.object({
+const tokenMetadata = z.object({
   id: z.int().positive(), name: z.string(), user_id: z.int(), group: z.string(), status: z.int(),
   expired_time: z.number(), unlimited_quota: z.boolean(), remain_quota: z.number(),
-})).nullable() })
+})
+const list = z.object({ items: z.array(tokenMetadata).nullable() })
 const status = z.object({ quota_per_unit: z.number().positive(), quota_display_type: z.string(), turnstile_check: z.boolean() })
 const cookieName = 'hub_new_api_refresh'
 const now = () => Math.floor(Date.now() / 1000)
@@ -60,6 +63,7 @@ export function passwordFields(password: string, settings: z.infer<typeof encryp
 }
 
 export type Grant = { session: Session, access: string, until: number }
+export type Site = z.infer<typeof status>
 export type Summary = Awaited<ReturnType<Hub['summary']>>
 export class Hub {
   private readonly send: typeof fetch
@@ -106,9 +110,9 @@ export class Hub {
     const pending = challenge.safeParse(result.data)
     if (pending.success) {
       if (!pending.data.methods.some(m => m.method === '2fa' && m.available)) fail('VERIFY')
-      return { flow: pending.data.flow_token, expires: pending.data.expires_at }
+      return { flow: pending.data.flow_token, expires: pending.data.expires_at, site }
     }
-    return this.grant(result)
+    return { grant: this.grant(result), site }
   }
 
   async verify(flow: string, code: string, signal: AbortSignal) {
@@ -137,18 +141,19 @@ export class Hub {
     return decode(status, (await this.call('status', signal)).data)
   }
 
-  async summary(grant: Grant, signal: AbortSignal) {
+  async summary(grant: Grant, signal: AbortSignal, loginSite?: Site) {
     const [result, site] = await Promise.all([
-      this.call('hub/self/overview', signal, { access: grant.access }), this.info(signal),
+      this.call('hub/self/overview', signal, { access: grant.access }), loginSite ?? this.info(signal),
     ])
     const data = decode(overview, result.data)
     if (data.me.id !== grant.session.user) fail('EXPIRED')
     const pools = (data.me.access ?? []).flatMap(group => {
       const pool = data.pools[group]
-      return pool?.enabled ? [{ group, name: pool.name || group, ratio: pool.ratio }] : []
+      if (!pool?.enabled || (pool.models && !pool.models.some(chatModelId))) return []
+      return [{ group, name: pool.name || group, ratio: pool.ratio }]
     })
     return {
-      pools, quota: data.me.quota, concurrent: data.me.concurrent, usage: data.usage.total,
+      pools, defaultGroup: data.me.group, quota: data.me.quota, concurrent: data.me.concurrent, usage: data.usage.total,
       limited: data.limited, day: data.day, limits: data.limits,
       unit: site.quota_per_unit, currency: site.quota_display_type,
     }
@@ -168,16 +173,18 @@ export class Hub {
     let token = await find()
     if (!token) {
       try {
-        await this.call('token/', signal, {
+        const created = await this.call('token/', signal, {
           access, refusal: 'CREATE',
           post: { name, group, unlimited_quota: true, expired_time: -1, allow_user_quota_query: false },
         })
+        // Current gateways return the masked token record. Older ones only acknowledge creation.
+        if (created.data != null) token = decode(tokenMetadata, created.data)
       } catch (error) {
         if (!(error instanceof Problem) || !['NETWORK','TIMEOUT','SERVER'].includes(error.kind)) throw error
       }
-      token = await find()
+      token ??= await find()
     }
-    if (!token || token.user_id !== member.user || token.group !== group || token.status !== 1
+    if (!token || token.name !== name || token.user_id !== member.user || token.group !== group || token.status !== 1
       || (token.expired_time !== -1 && token.expired_time <= now())
       || (!token.unlimited_quota && token.remain_quota <= 0)) fail('CREATE')
     const result = await this.call('token/' + token.id + '/key', signal, { access, post: {}, refusal: 'CREATE' })

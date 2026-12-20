@@ -35,9 +35,6 @@ Var Stage
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_RUN "$INSTDIR\program\Code2ApiDSH.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "$(OpenWorkbench)"
-!define MUI_FINISHPAGE_SHOWREADME
-!define MUI_FINISHPAGE_SHOWREADME_FUNCTION DesktopShortcut
-!define MUI_FINISHPAGE_SHOWREADME_TEXT "$(AddShortcut)"
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
@@ -50,8 +47,6 @@ LangString WelcomeBody ${LANG_SIMPCHINESE} "本机 AI 编程工作台 · ${VERSI
 LangString WelcomeBody ${LANG_ENGLISH} "AI coding workspace · ${VERSION} · ${ARCH}$\r$\n$\r$\nSetup installs the app and runtime for your Windows account and adds a Start menu shortcut. All dependencies are included.$\r$\n$\r$\nTo upgrade, quit Code2Api DSH first. Your projects and settings will stay in place."
 LangString OpenWorkbench ${LANG_SIMPCHINESE} "打开 Code2Api DSH"
 LangString OpenWorkbench ${LANG_ENGLISH} "Open Code2Api DSH"
-LangString AddShortcut ${LANG_SIMPCHINESE} "创建桌面快捷方式"
-LangString AddShortcut ${LANG_ENGLISH} "Create a desktop shortcut"
 LangString SetupRunning ${LANG_SIMPCHINESE} "另一个安装程序正在运行。"
 LangString SetupRunning ${LANG_ENGLISH} "Another installer is running. Wait for it to finish and try again."
 LangString AppRunning ${LANG_SIMPCHINESE} "请先退出 Code2Api DSH，然后重新运行安装或卸载程序。"
@@ -124,10 +119,6 @@ Function un.onInit
   !insertmacro FixedPathAndIdle
   IfFileExists "$INSTDIR\program\code2api-install.txt" +2 0
   Abort
-FunctionEnd
-
-Function DesktopShortcut
-  CreateShortcut "$DESKTOP\${APP}.lnk" "$INSTDIR\program\Code2ApiDSH.exe"
 FunctionEnd
 
 Function .onInstFailed

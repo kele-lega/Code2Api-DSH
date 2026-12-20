@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { z } from 'zod'
 import { API, endpoint, fail, label, modelId, modelTuning, normalize, Problem, publicRoute, route, saved, secret, tuning,
   type Route, type State } from './domain.ts'
-import { Hub, type Grant, type Summary } from './hub.ts'
+import { Hub, type Grant, type Site, type Summary } from './hub.ts'
 import { discover } from './providers.ts'
 import type { Store } from './vault.ts'
 
@@ -15,8 +15,9 @@ const channelDraft = endpoint.extend({
 const command = z.discriminatedUnion('action', [
   z.object({ action: z.literal('status') }),
   z.object({ action: z.literal('skip') }),
-  z.object({ action: z.literal('login'), username: label, password: z.string().min(1).max(1024) }),
+  z.object({ action: z.literal('login'), username: label, password: z.string().min(1).max(1024), quickStart: z.boolean().default(false) }),
   z.object({ action: z.literal('verify'), code: secret }),
+  z.object({ action: z.literal('quickStart') }),
   z.object({ action: z.literal('summary') }),
   z.object({ action: z.literal('connect'), group: label }),
   z.object({ action: z.literal('logout') }),
@@ -55,9 +56,10 @@ export class Manager {
   private state!: State
   private grant: Grant | undefined
   private summary: Summary | undefined
-  private challenge: { flow: string, expires: number } | undefined
+  private challenge: { flow: string, expires: number, site: Site, quickStart: boolean } | undefined
   private checks = new Map<string, { ms: number, time: number }>()
   private tail = Promise.resolve()
+  private pendingChanges = 0
   private readonly lifetime = new AbortController()
 
   constructor(store: Store, runtime: Runtime, send: typeof fetch = fetch) {
@@ -123,10 +125,19 @@ export class Manager {
     this.challenge = undefined
     return grant
   }
+  private currentGrant() {
+    const grant = this.grant
+    const record = this.state.session
+    const now = Date.now() / 1000
+    if (grant && record && grant.session.sid === record.sid && grant.session.user === record.user
+      && grant.until > now + 45 && record.expires > now) return grant
+  }
   private async authorized(signal: AbortSignal) {
+    if (signal.aborted) fail('CANCEL')
     const record = this.state.session
     if (!record) fail('EXPIRED')
-    if (this.grant && this.grant.until > Date.now() / 1000 + 45 && record.expires > Date.now() / 1000) return this.grant
+    const fresh = this.currentGrant()
+    if (fresh) return fresh
     try { return await this.remember(await this.hub.refresh(record, signal)) }
     catch (error) {
       if (error instanceof Problem && error.kind === 'EXPIRED') {
@@ -137,18 +148,28 @@ export class Manager {
     }
   }
   async authorize(route: Route, signal: AbortSignal) {
-    if (!route.hub) return
+    const member = route.hub
+    if (!member) return
+    const check = () => {
+      if (signal.aborted || this.lifetime.signal.aborted) fail('CANCEL')
+      const current = this.state.routes.find(r => r.id === route.id)
+      if (this.state.session?.user !== member.user || current?.key !== route.key
+        || current.hub?.user !== member.user || current.hub.group !== member.group
+        || current.hub.token !== member.token) fail('EXPIRED')
+    }
+    // A slow usage read must not hold up chats. Keep refreshes and queued edits ordered.
+    if (!this.pendingChanges && this.currentGrant()) return check()
     return this.serialize(async () => {
-      if (this.state.session?.user !== route.hub?.user || this.get(route.id).key !== route.key) fail('EXPIRED')
+      check()
       await this.authorized(AbortSignal.any([signal, this.lifetime.signal]))
     })
   }
-  private async reloadSummary(signal: AbortSignal) {
+  private async reloadSummary(signal: AbortSignal, loginSite?: Site) {
     this.summary = undefined
     for (let attempt = 0; ; attempt++) {
       const grant = await this.authorized(signal)
       try {
-        this.summary = await this.hub.summary(grant, signal)
+        this.summary = await this.hub.summary(grant, signal, loginSite)
         return this.summary
       } catch (error) {
         if (!(error instanceof Problem) || !['EXPIRED','AUTH'].includes(error.kind)) throw error
@@ -164,8 +185,10 @@ export class Manager {
   private async check(channel: Route, signal: AbortSignal) {
     this.checks.delete(channel.id)
     const { models, ms } = await discover(channel, signal, this.send)
+    if (signal.aborted) fail('CANCEL')
     await this.update({ ...channel, models })
     this.checks.set(channel.id, { ms, time: Date.now() })
+    return models
   }
   private preferenceOwner(member: number, group: string) {
     return createHash('sha256').update(JSON.stringify([this.state.device, member, group])).digest('hex')
@@ -200,28 +223,79 @@ export class Manager {
     }
     if (removedDefault || pool) await this.runtime.children?.write(removedDefault ? undefined : child.route, child.revision, pool)
   }
-  private view() {
+  private preferredGroup() {
     const member = this.state.session
-    let preferredGroup
     if (member && this.summary && this.state.preferences) {
       const pools = new Map(this.summary.pools.map(p => [this.preferenceOwner(member.user, p.group), p.group]))
       const last = this.state.preferences.find(pref => pools.has(pref.owner))
-      if (last) preferredGroup = pools.get(last.owner)
+      if (last) return pools.get(last.owner)
     }
+  }
+  private view() {
+    const member = this.state.session
     return {
-      preferredGroup,
+      preferredGroup: this.preferredGroup(),
       account: member && { id: member.user, name: member.username },
       pending: !!this.challenge && this.challenge.expires > Date.now() / 1000,
       summary: this.summary, selected: this.runtime.current(), skip: this.state.skip,
       routes: this.state.routes.map(r => ({ ...publicRoute(r), checked: this.checks.get(r.id) })),
     }
   }
+  /** Use one fresh, identity-checked overview. Never provision several pools to race them. */
+  private async quickStart(signal: AbortSignal, site?: Site) {
+    const { pools, defaultGroup, quota } = await this.reloadSummary(signal, site)
+    if (quota <= 0 || !pools.length) return this.view()
+    const previous = this.preferredGroup()
+    const pool = pools.find(p => p.group === previous)
+      ?? pools.find(p => p.group === defaultGroup)
+      ?? pools.find(p => p.group === 'default')
+      ?? pools.reduce((best, p) => p.ratio < best.ratio ? p : best)
+    return this.connect(pool, signal, true)
+  }
+  private async connect(pool: Summary['pools'][number], signal: AbortSignal, automatic: boolean) {
+    const prior = this.state.routes.find(r => r.hub?.group === pool.group)
+    const token = await this.hub.provision(await this.authorized(signal), pool.group, this.state.device, signal)
+    const channel: Route = {
+      ...token, base: API, protocol: 'openai-responses', id: prior?.id ?? newId(),
+      name: 'Code2Api · ' + pool.name.slice(0, 52), models: [], options: prior?.options ?? tuning.parse({}),
+      overrides: prior?.overrides,
+    }
+    const models = await this.check(channel, signal)
+    if (prior) await this.restoreSelection()
+    if (signal.aborted) fail('CANCEL')
+    const owner = this.preferenceOwner(token.hub.user, pool.group)
+    const current = this.runtime.current()
+    const previous = this.state.preferences?.find(p => p.owner === owner)
+    const preferred = current.provider === channel.id ? current.model : previous?.model
+    const savedModel = models.find(m => m.id === preferred)
+    let selected = savedModel
+    if (automatic && !selected) {
+      // The member transport uses Responses. Keep catalog order for ties and legacy catalogs.
+      const candidates = models.filter(m => m.tools !== false && m.streaming !== false)
+      selected = candidates.find(m => m.responses && m.tools)
+        ?? candidates.find(m => m.responses)
+        ?? candidates.find(m => m.tools && m.responses !== false)
+        ?? candidates.find(m => m.responses !== false)
+        ?? candidates[0]
+        ?? models.find(m => m.streaming !== false)
+        ?? models[0]
+    }
+    if (selected) await this.activate(channel.id, selected.id)
+    return { ...this.view(), focus: channel.id, resumed: !!savedModel, ready: !!selected }
+  }
   dispatch(raw: unknown, signal: AbortSignal) {
     const input = command.parse(raw)
+    // Count an edit when enqueued, so a send cannot overtake a pending logout or key change.
+    const changes = !['status','summary','advanced','probe'].includes(input.action)
+    if (changes) this.pendingChanges++
     return this.serialize(async () => {
-      const joined = AbortSignal.any([signal, this.lifetime.signal])
-      if (joined.aborted) fail('CANCEL')
-      return this.execute(input, joined)
+      try {
+        const joined = AbortSignal.any([signal, this.lifetime.signal])
+        if (joined.aborted) fail('CANCEL')
+        return await this.execute(input, joined)
+      } finally {
+        if (changes) this.pendingChanges--
+      }
     })
   }
   private async execute(input: z.infer<typeof command>, signal: AbortSignal) {
@@ -232,8 +306,11 @@ export class Manager {
         if (this.state.session) fail('CONFLICT')
         this.challenge = undefined
         const result = await this.hub.login(input.username, input.password, signal)
-        if ('flow' in result) this.challenge = result
-        else await this.remember(result)
+        if (result.flow !== undefined) this.challenge = { ...result, quickStart: input.quickStart }
+        else {
+          await this.remember(result.grant)
+          if (input.quickStart) return this.quickStart(signal, result.site)
+        }
         break
       }
       case 'verify': {
@@ -243,29 +320,16 @@ export class Manager {
           fail('EXPIRED')
         }
         await this.remember(await this.hub.verify(pending.flow, input.code, signal))
+        if (pending.quickStart) return this.quickStart(signal, pending.site)
         break
       }
+      case 'quickStart': return this.quickStart(signal)
       case 'summary': await this.reloadSummary(signal); break
       case 'connect': {
         const summary = await this.reloadSummary(signal)
         const pool = summary.pools.find(p => p.group === input.group)
         if (!pool) fail('POOL')
-        const prior = this.state.routes.find(r => r.hub?.group === pool.group)
-        const token = await this.hub.provision(await this.authorized(signal), pool.group, this.state.device, signal)
-        const channel: Route = {
-          ...token, base: API, protocol: 'openai-responses', id: prior?.id ?? newId(),
-          name: 'Code2Api · ' + pool.name.slice(0, 52), models: [], options: prior?.options ?? tuning.parse({}),
-          overrides: prior?.overrides,
-        }
-        await this.check(channel, signal)
-        if (prior) await this.restoreSelection()
-        const owner = this.preferenceOwner(token.hub.user, pool.group)
-        const current = this.runtime.current()
-        const previous = this.state.preferences?.find(p => p.owner === owner)
-        const model = current.provider === channel.id ? current.model : previous?.model
-        const resumed = model !== undefined && this.get(channel.id).models.some(item => item.id === model)
-        if (resumed) await this.activate(channel.id, model)
-        return { ...this.view(), focus: channel.id, resumed }
+        return this.connect(pool, signal, false)
       }
       case 'logout':
       case 'reset': {

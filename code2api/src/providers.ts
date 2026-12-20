@@ -2,8 +2,8 @@ import type { Context } from '@deepseek-ai/cordis'
 import { resolveImageAttachmentAccess, LlmError, type AdapterRegistrationHandle } from '@deepseek-ai/dsh-llm'
 import { PiAiAdapter, type PiAiProviderProfile } from '@deepseek-ai/dsh-llm-pi-ai'
 import { z } from 'zod'
-import { errors, fail, modelId, normalize, Problem, type Route, type Model } from './domain.ts'
-import { classify, request } from './http.ts'
+import { chatModelId, errors, fail, modelId, normalize, Problem, type Route, type Model } from './domain.ts'
+import { boundedJson, classify, request } from './http.ts'
 
 type Target = Pick<Route, 'base' | 'protocol' | 'key' | 'options'>
 export const protocols = {
@@ -51,7 +51,7 @@ export function parseModels(raw: unknown) {
     const endpoints = m.supported_endpoint_types
     if (endpoints?.length && !endpoints.some(p => ['openai','openai-response','anthropic'].includes(p))) continue
     if (m.architecture?.output_modalities && !m.architecture.output_modalities.includes('text')) continue
-    if (/(?:^|[-_./])(embedding[s]?|image[s]?|audio|tts|whisper|video|moderation|rerank)(?:$|[-_./])/i.test(m.id)) continue
+    if (!chatModelId(m.id)) continue
     const image = m.capabilities?.image_input ?? m.capabilities?.vision ?? m.architecture?.input_modalities?.includes('image')
     rows.set(m.id, {
       id: m.id, context: m.context_length ?? m.context_window ?? m.contextWindow ?? m.max_input_tokens ?? m.limit?.context ?? undefined,
@@ -60,6 +60,7 @@ export function parseModels(raw: unknown) {
         ?? m.limit?.output ?? m.top_provider?.max_completion_tokens ?? undefined,
       image, tools: m.capabilities?.tools ?? m.supported_parameters?.includes('tools'),
       streaming: m.capabilities?.streaming,
+      responses: endpoints?.length ? endpoints.includes('openai-response') : undefined,
     })
   }
   if (!rows.size) fail(result.data.data.length ? 'FORMAT' : 'EMPTY')
@@ -108,8 +109,25 @@ export function profileFor(route: Route): PiAiProviderProfile {
 
 export type Authorize = (route: Route, signal: AbortSignal) => Promise<void>
 
+/** Keep only explicit gateway markers or typed provider errors. Never forward the error body. */
+async function policyFailure(res: Response, signal: AbortSignal) {
+  const header = res.status === 403 ? res.headers.get('x-code2api-policy') : null
+  if (header === 'repeated_refusal') return 'REPEATED_REFUSAL'
+  if (header === 'refused') return 'CONTENT_REFUSED'
+  if (res.status < 400 || !/^application\/(?:[\w.+-]+\+)?json\b/i.test(res.headers.get('content-type') ?? '')) return
+  if (Number(res.headers.get('content-length')) > 65536) return
+  try {
+    const body = await boundedJson(res, 65536)
+    if (body && typeof body === 'object' && 'error' in body && PiAiAdapter.isRefusalError(body.error)) return 'CONTENT_REFUSED'
+  } catch (_unreadableError) {
+    signal.throwIfAborted()
+    // Preserve the existing status classification for a malformed or truncated error.
+  }
+}
+
 /** Release the credential only to one exact endpoint after validating the SDK's final request. */
-export function transport(route: Route, active: AbortSignal, authorize: Authorize, send: typeof fetch = fetch): typeof fetch {
+export function transport(route: Route, active: AbortSignal, authorize: Authorize, send: typeof fetch = fetch,
+  reportRefusal?: (message: string) => void): typeof fetch {
   return async (input, init) => {
     const req = new Request(input, init)
     const signal = AbortSignal.any([req.signal, active])
@@ -135,14 +153,16 @@ export function transport(route: Route, active: AbortSignal, authorize: Authoriz
       method: 'POST', ...(body === undefined ? {} : { body }), headers, redirect: 'manual', signal, credentials: 'omit',
     })
     if (res.ok) return res
-    await res.body?.cancel()
-    const code = classify(res.status)
+    const policy = await policyFailure(res, signal)
+    if (!res.bodyUsed) await res.body?.cancel()
+    if (policy) reportRefusal?.(errors[policy])
+    const code = policy ?? classify(res.status)
     const safe = new Headers()
     for (const field of ['retry-after', 'retry-after-ms']) {
       const value = res.headers.get(field)
       if (value && /^\d{1,10}$/.test(value)) safe.set(field, value)
     }
-    return Response.json({ error: { message: errors[code], type: code } }, { status: res.status, headers: safe })
+    return Response.json({ error: { message: errors[code], type: code } }, { status: policy ? 403 : res.status, headers: safe })
   }
 }
 
@@ -163,10 +183,11 @@ export class Providers {
       },
       // The SDK expects a key. Only transport() receives the real value.
       resolveApiKey: async () => 'sk-local-transport',
-      resolveFetch: (id, profile) => {
+      refusalMessage: errors.CONTENT_REFUSED,
+      resolveFetch: (id, profile, reportRefusal) => {
         const bound = this.bound.get(id)
         if (!bound || this.profiles.get(id) !== profile) throw new LlmError(errors.TARGET, 'MISSING_CREDENTIAL')
-        return transport(bound.channel, bound.controller.signal, authorize)
+        return transport(bound.channel, bound.controller.signal, authorize, fetch, reportRefusal)
       },
       resolveAttachments: () => ctx.get('attachments'),
       resolveImageAccess: (attachments, ref) => resolveImageAttachmentAccess(

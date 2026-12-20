@@ -36,6 +36,8 @@
       name: ./lib/desktop-auth.js
     - id: code2api-credentials
       name: ./lib/credentials.js
+    - id: code2api-safety
+      name: ./lib/safety.js
     - id: code2api-workbench
       name: ./lib/index.js
     - id: code2api-desktop-ui

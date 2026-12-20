@@ -4,37 +4,43 @@ English | [中文](README.zh.md)
 
 Code2Api DSH is a standalone desktop app built on DeepSeek Harness. It opens directly to a Simplified Chinese workspace. Sign in to have Code2Api configure a personal key and list your models, or add a third-party provider. Code2Api operates its own relay service.
 
+By default, new chats show the ink landscape and conversations use a plain background. In **Settings → Workspace background**, choose a local JPG, PNG or WebP image up to 16 MB and 40 megapixels. Preview the sizing, alignment and transparency, then select **Save background**. At 0% the image is fully visible and at 100% it is hidden. **Show in conversations too** keeps transparency at 80% or higher in conversations. The app stores a still copy on this device. **Restore default** removes the copy and restores the landscape. Your original stays intact.
+
 ## Download and launch
 
 Use a GitHub account with repository access. Choose an installer under Assets on the [latest release](https://github.com/kele-lega/Code2Api-DSH/releases/latest). GitHub also attaches source archives for developers.
 
 | System | File | Installation |
 | --- | --- | --- |
-| 64-bit Windows 10 or 11 | `Windows-x64.exe` for Intel or AMD, `Windows-arm64.exe` for Windows on Arm | Run the installer. You can create a desktop shortcut at the last step or open **Code2Api DSH** from Start |
+| 64-bit Windows 10 or 11 | `Windows-x64.exe` for Intel or AMD, `Windows-arm64.exe` for Windows on Arm | Run the installer and open **Code2Api DSH** from Start |
 | macOS 13.5 or later | Check About This Mac. Use `macOS-arm64.pkg` for Apple silicon and `macOS-x64.pkg` for Intel | Open the package, authorize installation and launch **Code2Api DSH** from Applications |
 | Debian or Ubuntu desktop | `Linux-amd64.deb` for Intel or AMD, `Linux-arm64.deb` for ARM64 | Use the graphical package installer or the command below, then open **Code2Api DSH** from the applications menu |
 
-The installer includes Electron, Node.js 24.24.0 and application dependencies. Allow at least 4 GB of free space. The app runs in its own window. Closing the main window stops the local service. You can use an existing project or the default `Code2Api Projects/deepseek-harness/default-workspace` under your home directory.
+The installer includes Electron, Node.js 24.24.0 and application dependencies. Allow at least 4 GB of free space. The app opens one workbench window without a terminal. Launching it again brings that window to the front. Closing it stops the local service. You can use an existing project or the default `Code2Api Projects/deepseek-harness/default-workspace` under your home directory.
 
 For Linux, use Debian 12, Ubuntu 22.04 or a newer desktop distribution with user D-Bus and an unlocked Secret Service such as GNOME Keyring. The package manager may need internet access to install system libraries. Run this in your downloads directory with the appropriate version and architecture.
 
 ```sh
-sudo apt install ./Code2Api-DSH-0.1.2-Linux-amd64.deb
+sudo apt install ./Code2Api-DSH-0.1.3-Linux-amd64.deb
 ```
 
-If all dependencies are present, `sudo dpkg -i ./Code2Api-DSH-0.1.2-Linux-amd64.deb` also works. Run the installed app as your regular desktop user.
+If all dependencies are present, `sudo dpkg -i ./Code2Api-DSH-0.1.3-Linux-amd64.deb` also works. Run the installed app as your regular desktop user.
 
 Compare your download to `SHA256SUMS.txt` on the release page. Use `Get-FileHash filename -Algorithm SHA256` in Windows PowerShell, `shasum -a 256 filename` on Mac or `sha256sum filename` on Linux. The Windows installer has no publisher signature. The Mac package lacks Developer ID signing and notarization. The OS may block installation. Keep security checks enabled and stop if the source or checksum is wrong.
 
 ## Sign in for the first time
 
-1. Launch the app and use **Sign in to Code2Api** at the lower left or the sign-in action near the composer. If you have a working native model, you can also continue your session directly.
-2. Check the service domain `api.kelelega.top` and enter your member username and password. Enter your authenticator code if prompted. You can also [register](https://api.kelelega.top/sign-up).
-3. Choose a **default group**, review its multiplier, your balance and [pricing](https://api.kelelega.top/hub?view=models), then choose **Continue**. The app reuses a matching personal key for this installation, account and group or creates one. A new key draws on your account quota with no separate cap or expiry. Manage keys in [My keys](https://api.kelelega.top/hub?view=keys).
-4. Pick a **default model** and confirm. The app remembers your choice across launches. After signing back into the same account, confirm the same group to reuse the model if it is still available.
-5. Choose a workspace and try “Read this project and explain how to start it and run the tests.” The app starts with read-only permissions. Grant workspace writes as needed and keep approvals for commands and sensitive actions. The active policy determines whether individual edits need confirmation.
+1. Open **Sign in to Code2Api** at the lower left or **Sign in** beside the composer. Check the service domain `api.kelelega.top` and enter your username and password. Enter your authenticator code if prompted. You can also [register](https://api.kelelega.top/sign-up).
+2. **Set up my group and model automatically** is selected by default. The app restores this account’s last available choice on this device or selects an authorized chat group and model. The window closes when setup finishes. Type your message in the composer. Your settings persist across launches.
+3. Choose a workspace and try “Read this project and explain how to start it and run the tests.” The app starts with read-only permissions. Grant workspace writes as needed and keep approvals for commands and sensitive actions.
+
+Connecting a group reuses or creates a personal key for this device. New keys draw on your account quota with no separate cap or expiry. Manage them in [My keys](https://api.kelelega.top/hub?view=keys). To review the multiplier, balance and [pricing](https://api.kelelega.top/hub?view=models) first, clear the automatic setup checkbox before signing in and choose the group and model yourself.
+
+If a network issue interrupts setup after sign-in, choose **Set up automatically** in the account panel to retry. Check your balance and account permissions if credit or chat groups are unavailable.
 
 ## Accounts and usage
+
+Choose **Open hub** at the lower left or in the account panel header to open the [Code2Api hub](https://api.kelelega.top/hub) in a separate window. When the sidebar is collapsed, use the globe above Settings. Sign in separately on the site. The app does not pass your password or API key to the window. Choosing the link again focuses the open window. After closing it, sign in again on your next visit.
 
 Select your account at the lower left to see the balance, daily requests, spend, tokens and limits returned by the service. **Refresh** queries member data again. The app shows raw quota for other units. The service records determine billing. A green indicator means that model discovery succeeded during this run. Inference still depends on available quota.
 
@@ -66,6 +72,10 @@ Testing or refreshing a connection requests the model catalog. If the provider h
 ## Security and troubleshooting
 
 Data lives under `.code2api-harness` in your home directory. System credential storage protects the encryption key. Passwords and one-time codes are never persisted. Login credentials travel over HTTPS to Code2Api. When you submit a task, your chosen service receives context that can include project content, paths and tool output. Review plugin sources. Share only redacted timestamps, status codes and error categories when troubleshooting. See the bundled SAFETY.md for details.
+
+You can discuss security, quote commands and review code without triggering a keyword filter. If the provider explicitly declines a request, the desktop app stops that attempt, discards its pending tool calls and leaves the conversation open. You can continue with a different task.
+
+Before running a shell tool, the app checks for a few specific actions, including sending a known credential file to a remote host, batch password attempts and traffic flooding. A block affects only that tool call. For a transfer, select a file with test data and check the destination. Using an SSH key to sign in still follows the usual permissions. Scripts and plugins can perform actions this check cannot see. Keep the sandbox and approval settings appropriate for your workspace.
 
 | Symptom | Action |
 | --- | --- |

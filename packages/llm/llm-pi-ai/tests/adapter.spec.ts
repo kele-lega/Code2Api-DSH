@@ -114,6 +114,22 @@ beforeEach(() => {
 })
 
 describe('PiAiAdapter provider routing', () => {
+  it('keeps billed usage and ends a structured refusal before empty-response recovery', async () => {
+    const server = await mockServer([{ events: [
+      '{"choices":[{"index":0,"delta":{"refusal":"test-only refusal"}}]}',
+      '{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":1}}',
+      '[DONE]',
+    ] }])
+    const ctx = await harness(server.url)
+    const result = await assemble(ctx, {
+      model: 'deepseek-flash',
+      messages: [createUserMessage({ content: [{ type: 'text', text: 'test' }], source: { kind: 'user' } })],
+    })
+    expect(result.finish).toMatchObject({ kind: 'error', failure: { code: 'CONTENT_REFUSED' } })
+    expect(result.usage).toEqual({ inputTokens: 3, outputTokens: 1, totalTokens: 4 })
+    expect(server.paths).toEqual(['/chat/completions'])
+  })
+
   it('resolves a catalog model dynamically and uses a private endpoint', async () => {
     const server = await mockServer([{ events: textEvents }])
     const ctx = await harness(server.url)

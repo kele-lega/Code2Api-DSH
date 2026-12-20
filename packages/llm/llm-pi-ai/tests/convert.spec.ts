@@ -8,8 +8,50 @@ import { transformMessages } from '@earendil-works/pi-ai/api/transform-messages'
 import { getBuiltinModels } from '@earendil-works/pi-ai/providers/all'
 import { toPiContext } from '../src/context.ts'
 import { toPiReplayState } from '../src/replay.ts'
-import { mapStopReason, mapUsage, toStreamChunks } from '../src/stream.ts'
+import { mapStopReason, mapUsage, providerRefused, toStreamChunks } from '../src/stream.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
+
+describe('provider refusal signals', () => {
+  it('reads only structured fields of the selected protocol and consumed choice', () => {
+    const chat = 'openai-completions'
+    for (const refusal of [null, undefined, false, '', '   ']) {
+      expect(providerRefused(chat, { choices: [
+        { delta: { refusal, content: 'content_filter' } }, { finish_reason: 'content_filter' },
+      ] })).toBe(false)
+    }
+    expect(providerRefused(chat, { choices: [{ finish_reason: 'content_filter' }] })).toBe(true)
+    expect(providerRefused(chat, { choices: [{ delta: { refusal: 'no' } }] })).toBe(true)
+    expect(providerRefused(chat, { choices: [{ index: 1, delta: { refusal: 'no' } }] })).toBe(false)
+    expect(providerRefused(chat, { error: { type: 'content_filter' } })).toBe(true)
+    expect(providerRefused(chat, { error: { message: 'content_filter' } })).toBe(false)
+    expect(providerRefused(chat, { choices: [] })).toBe(false)
+    expect(providerRefused(chat, { usage: {} })).toBe(false)
+    expect(providerRefused(chat, { type: 'response.refusal.delta', delta: 'no' })).toBe(false)
+    expect(providerRefused('anthropic-messages', { type: 'message_delta', delta: { stop_reason: 'refusal' } })).toBe(true)
+    expect(providerRefused('anthropic-messages', { type: 'message_delta', delta: { stop_reason: 'end_turn' } })).toBe(false)
+    expect(providerRefused('other', null)).toBe(false)
+    expect(providerRefused('other', { type: 'message_delta', delta: { stop_reason: 'refusal' } })).toBe(false)
+  })
+
+  it('recognizes Responses refusals in deltas and final events without scanning ordinary output', () => {
+    const api = 'openai-responses'
+    const item = { type: 'message', content: [{ type: 'refusal', refusal: 'no' }] }
+    expect(providerRefused(api, { type: 'response.refusal.delta', delta: 'no' })).toBe(true)
+    expect(providerRefused(api, { type: 'response.refusal.done', refusal: 'no' })).toBe(true)
+    expect(providerRefused(api, { type: 'response.content_part.done', part: item.content[0] })).toBe(true)
+    expect(providerRefused(api, { type: 'response.content_part.done', part: { type: 'refusal', refusal: '' } })).toBe(false)
+    expect(providerRefused(api, { type: 'error', code: 'safety_violation' })).toBe(true)
+    expect(providerRefused(api, { type: 'error', message: 'safety_violation' })).toBe(false)
+    expect(providerRefused(api, { type: 'response.done', response: { output: [item] } })).toBe(true)
+    expect(providerRefused(api, { type: 'response.output_item.done', item })).toBe(true)
+    expect(providerRefused(api, { type: 'response.completed', response: { output: [item] } })).toBe(true)
+    expect(providerRefused(api, { type: 'response.output_text.delta', delta: 'refusal' })).toBe(false)
+    expect(providerRefused(api, { type: 'response.output_item.done', item: { type: 'function_call', arguments: 'refusal' } })).toBe(false)
+    expect(providerRefused(api, { type: 'response.incomplete', response: { incomplete_details: { reason: 'content_filter' } } })).toBe(true)
+    expect(providerRefused(api, { type: 'response.incomplete', response: { incomplete_details: { reason: 'max_output_tokens' } } })).toBe(false)
+    expect(providerRefused(api, { type: 'response.failed', response: { error: { code: 'content_policy_violation' } } })).toBe(true)
+  })
+})
 
 function usage(input = 0, output = 0, cacheRead = 0, cacheWrite = 0): Usage {
   return {

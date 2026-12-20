@@ -1,0 +1,3 @@
+- insert:
+    - id: code2api-safety
+      name: '../../../code2api/src/safety.ts'

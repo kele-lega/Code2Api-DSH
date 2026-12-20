@@ -9,6 +9,8 @@ import type { IncomingMessage } from 'node:http'
 import { fail, reported, Problem } from './domain.ts'
 import { Providers } from './providers.ts'
 import { Manager } from './manager.ts'
+import { registerBackground } from './background.ts'
+import { assets } from './assets.ts'
 import { Vault } from './vault.ts'
 
 export const name = 'code2api-workbench'
@@ -74,14 +76,14 @@ export async function apply(ctx: Context) {
   ctx.effect(() => async () => { providers.dispose(); await manager.stop() })
   let bootError: Problem | undefined
   try { await manager.start() } catch (error) { bootError = reported(error) }
-  for (const [file, mime] of [['icon.svg', 'image/svg+xml'], ['panel.css', 'text/css']] as const) {
-    const dir = file === 'icon.svg' ? '../installers/' : '../public/'
-    const bytes = readFileSync(new URL(dir + file, import.meta.url))
+  registerBackground(ctx, dshHomePath('code2api'))
+  for (const [file, mime] of Object.entries(assets)) {
+    const bytes = readFileSync(new URL('../public/' + file, import.meta.url))
     ctx.effect(() => web.register({
       kind: 'exact', path: '/code2api/' + file, auth: 'required',
       handler(req, res) {
         if (req.method !== 'GET') { res.writeHead(405).end(); return }
-        res.writeHead(200, { 'content-type': mime + '; charset=utf-8', 'cache-control': 'no-store',
+        res.writeHead(200, { 'content-type': mime, 'cache-control': 'no-store',
           'x-content-type-options': 'nosniff', 'cross-origin-resource-policy': 'same-origin' })
         res.end(bytes)
       },

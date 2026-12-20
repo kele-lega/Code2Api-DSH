@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process'
 import { mkdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { authorizeRequest, failureMessage, readyMessage, safeLink } from './policy.mjs'
+import { authorizeRequest, failureMessage, HUB_ORIGIN, HUB_URL, readyMessage, safeLink } from './policy.mjs'
 
 const title = 'Code2Api DSH'
 const root = resolve(process.env.CODE2API_HOME || join(homedir(),'.code2api-harness'))
@@ -16,9 +16,9 @@ const runtime = mac ? join(resources, 'runtime') : dirname(resources)
 const shell = app.getAppPath()
 const mark = join(shell, 'mark.png')
 const profile = join(root, 'desktop')
+const siteWindows = new Map()
 let main
 let child
-let site
 let stopping = false
 let failed = false
 let startupTimer
@@ -51,7 +51,7 @@ function end(code = 0) {
   if (stopping) return
   stopping = true
   clearTimeout(startupTimer)
-  if (site && !site.isDestroyed()) site.destroy()
+  for (const link of siteWindows.values()) if (!link.isDestroyed()) link.destroy()
   if (main && !main.isDestroyed()) main.hide()
   if (!child || child.exitCode !== null || child.signalCode !== null || !child.pid) {
     app.exit(code)
@@ -82,20 +82,26 @@ function restrict(ses) {
 // Site links open only after an explicit click, in an unprivileged, separate, nonpersistent session.
 async function openLink(href) {
   const target = safeLink(href)
-  if (!target || !main || main.isDestroyed()) return
-  if (target.origin !== 'https://api.kelelega.top') {
+  if (!target || stopping || !main || main.isDestroyed()) return
+  if (target.origin !== HUB_ORIGIN) {
     const answer = await dialog.showMessageBox(main, {
       type:'question', title, buttons:['取消','打开链接'], defaultId:0, cancelId:0,
       message:'在独立窗口中打开外部网站？', detail:target.origin,
     })
     if (answer.response !== 1 || stopping) return
   }
-  if (site && !site.isDestroyed()) site.destroy()
+  // Keep the hub's sign-in and navigation intact when opening registration or other links.
+  const slot = target.href === HUB_URL ? 'hub' : 'other'
+  const current = siteWindows.get(slot)
+  if (current && !current.isDestroyed()) {
+    if (slot === 'hub') return bringForward(current)
+    current.destroy()
+  }
   const external = session.fromPartition('code2api-links-' + crypto.randomUUID())
   restrict(external)
   const link = new BrowserWindow({ parent:main, title:target.hostname, width:990, height:740,
     webPreferences:{ ...preferences, session:external }, autoHideMenuBar:true })
-  site = link
+  siteWindows.set(slot,link)
   const web = link.webContents
   const guard = (event, url) => {
     if (safeLink(url)?.origin !== target.origin) event.preventDefault()
@@ -104,7 +110,7 @@ async function openLink(href) {
   web.on('will-redirect', guard)
   web.setWindowOpenHandler(() => ({ action:'deny' }))
   web.on('page-title-updated', event => event.preventDefault())
-  link.on('closed', () => { if (site === link) site = undefined })
+  link.on('closed', () => { if (siteWindows.get(slot) === link) siteWindows.delete(slot) })
   try { await link.loadURL(target.href) } catch {
     if (!link.isDestroyed()) {
       link.destroy()
@@ -182,7 +188,7 @@ async function launch() {
   const window = new BrowserWindow({
     title, width:1220, height:830, minWidth:720, minHeight:540, show:false, autoHideMenuBar:true,
     ...(packaged ? {icon:mark} : {}),
-    backgroundColor:nativeTheme.shouldUseDarkColors ? '#18191b' : '#ffffff',
+    backgroundColor:nativeTheme.shouldUseDarkColors ? '#101215' : '#f4f1ea',
     webPreferences:{...preferences, preload:join(shell,'preload.cjs'), session:ses},
   })
   main = window
@@ -190,7 +196,7 @@ async function launch() {
   window.on('closed', () => end())
   window.webContents.on('render-process-gone', () => { if (!stopping) failure() })
   // File access stays disabled for every renderer, including this static startup document.
-  const icon = readFileSync(join(shell, packaged ? 'icon.svg' : '../installers/icon.svg')).toString('base64')
+  const icon = readFileSync(join(shell, packaged ? 'seal.webp' : '../public/seal.webp')).toString('base64')
   const launchPage = readFileSync(join(shell, 'launch.html'), 'utf8').replace('ICON_DATA',icon)
   await window.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(launchPage))
   if (stopping) return

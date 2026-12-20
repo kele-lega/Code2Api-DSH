@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.3.0-rc.3/code2api-linux-launcher/guide.md
+/:
+  en: 011ae018b4fa87b3
+  zh: b9292035c583c3c8
+/code2api-dsh-on-linux-uses-a-single-application-entry:
+  en: 325ef9ee7c8c3216
+  zh: bb261ebb47bf8008
+/code2api-dsh-on-linux-uses-a-single-application-entry/change:
+  en: 6207cb48c962a325
+  zh: 7d547870dce23bb3
+/code2api-dsh-on-linux-uses-a-single-application-entry/migration:
+  en: b49d32e2df51cde9
+  zh: 6544fb7dd93139e1

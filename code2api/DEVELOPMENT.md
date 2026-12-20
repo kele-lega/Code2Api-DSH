@@ -22,6 +22,8 @@ After changing only the custom plugins, run `pnpm --dir code2api run build` and 
 | `desktop.mjs`, `start.mjs` and `web.patch.yml` | Run the upstream Host on 127.0.0.1 via the bundled Node. `CODE2API_PORT` defaults to 0 for OS allocation. Configure Chinese, read-only permissions and secure storage. Disable the upstream account flow, browser launch and URL output |
 | `src/desktop-auth.ts` and `src/index.ts` | Generate a per-launch random credential, register the upstream desktop authentication plugin and signal readiness over private IPC. The main process attaches authentication only to the owning workbench and its assigned origin. Management requests also check origin, host, method, content type, headers and a 32 KiB size limit |
 | `ui/src/client`, `public/panel.js` and `panel.css` | Register sidebar, composer, model menu and settings slots. Shadow DOM isolates dialog styles. Language follows native settings. Provider snapshots omit stored keys |
+| `public/ink.css` and `src/assets.ts` | Share the Code2Api palette between the workspace and dialog. The installer and authenticated Host use the same list of local artwork and fonts. Include the Lora license with the font |
+| `ui/src/client/background.ts` and `src/background.ts` | Generate a static WebP locally with a maximum edge of 2560 pixels. The authenticated `/code2api/background` route atomically saves preferences and the image (up to 4 MiB) in `code2api/background.v1`. The default theme skips this request |
 | `src/domain.ts` and `manager.ts` | Validate commands and state with Zod. Serialize account, provider, refresh, default model, subagent, reset and revocation operations |
 | `src/hub.ts` and `http.ts` | Fixed-origin member API, session rotation, personal keys and usage with timeouts, cancellation, backoff, response limits and classified errors |
 | `src/providers.ts` | Parse catalogs, construct an independent PiAiAdapter, register random provider IDs with ctx.llm and authenticate requests after checking the destination |
@@ -36,6 +38,8 @@ Upstream changes are limited to these extension points. The agent loop, compacti
 
 ## Relay protocol
 
+The sidebar and account panel share the fixed `HUB_URL` in `desktop/policy.mjs`. The HTTPS handler opens a temporary session for the hub. Selecting the entry again focuses that window and preserves navigation and form drafts. Registration, pricing and other links use a separate window and session. Closing the hub and reopening it creates a fresh session. The site has no workbench preload script, credentials or management access.
+
 The member integration follows the Code2Api member and production guides, the service's `docs/authentication.md`, `router/api-router.go`, `controller/user.go`, `controller/auth_session.go`, `controller/hub.go`, `controller/token.go` and its model listing. The member origin is fixed at `https://api.kelelega.top`. Member and inference operations use different credentials.
 
 | Operation | Endpoints and checks |
@@ -45,10 +49,16 @@ The member integration follows the Code2Api member and production guides, the se
 | Second factor | POST `/api/user/login/verify` with a short-lived flow_token and 2fa. Accounts requiring web verification or a passkey can use a personal key |
 | Refresh and sign-out | POST `/api/user/auth/refresh` and `/api/user/auth/logout`. Only these requests carry the hub_new_api_refresh cookie and X-Auth-Session. Check member and session IDs across rotation |
 | Member summary | GET `/api/hub/self/overview`. Verify member identity and read daily usage, balance, limits and authorized active groups. Use quota_per_unit for USD. Mark limited results as partial |
-| Personal key | GET `/api/token/search` for this installation and group. After explicit group confirmation, create a missing key with POST `/api/token/`. Search again and check owner, group, status, expiry and remaining quota before POST `/api/token/{id}/key` |
+| Personal key | GET `/api/token/search` for this installation and group. Create a missing key with one POST to `/api/token/` and use the returned masked record when available. Verify name, owner, group, status, expiry and remaining quota before POST `/api/token/{id}/key` |
 | Catalog and inference | GET `/v1/models` and POST `/v1/responses`. agentDefaultModel stores the default for new chats. Active conversations use upstream session selection |
 
 The service issues member sessions. The desktop uses passwords and authenticator codes. It assumes no separate desktop OAuth or device grant. Access tokens live only in memory and refresh tickets rotate. No shared key is bundled. Newly created personal keys draw on account quota with no independent limit or expiry. They cannot query user credit. After an ambiguous creation response, only search again. Duplicate names or inconsistent ownership block key retrieval. Sign-out removes the local member and its providers before attempting revocation. The member manages server-side keys separately.
+
+The account panel sends `quickStart: true` with `login` by default. An omitted or unchecked option keeps manual setup. The Host retains the choice and site settings through any second-factor challenge. After verification it saves the session, reuses the sign-in preflight settings and reads one member overview. The `quickStart` command retries interrupted setup. Manual connection checks group access again.
+
+Automatic setup requires positive credit. It selects one active, authorized chat group in order of preference. The last choice for this account on this device comes first, followed by the account group, the `default` group and the lowest multiplier, preserving service order for ties. The group key's model catalog determines availability. A saved model takes precedence, followed by models with tools and streaming. Setup sends no billable inference probes and creates at most one key.
+
+While the session and access token are valid and no changes are queued, inference can validate the local provider during a usage refresh. Checks cover the member, group, token ID and key. Expiring grants still refresh serially. Queued sign-out, removals and configuration changes take precedence over later requests.
 
 ## Secure storage and request boundaries
 
@@ -58,6 +68,16 @@ The service issues member sessions. The desktop uses passwords and authenticator
 - Upstream withFileLock guards reads and writes. Before replacing the file, compare its ciphertext digest with the last read to reject concurrent changes. Reset preserves native settings and conversations.
 - Only HTTPS and loopback HTTP endpoints are allowed. A changed endpoint or protocol requires a new provider ID and a freshly supplied key. The adapter disables environment-key fallback, removes incoming authentication and cookies, adds protocol-specific credentials and refuses redirects. Management errors are classified. Inference HTTP errors omit raw gateway error bodies.
 - Authorized local processes and plugins have user-level privileges. Review temporary debugging data, project paths, model content and tool output before sharing diagnostics. Never log API keys, passwords, cookies, one-time codes or authentication payloads.
+
+## Refusals and tool calls
+
+The desktop profile loads `code2api-safety` for the host. The pi-ai adapter reads explicit Chat Completions, Responses and Messages refusal fields. The HTTP transport keeps only recognized policy codes from bounded JSON errors or the gateway's 403 policy header. The adapter reports `CONTENT_REFUSED` for this attempt. The desktop request-error handler stops retries and fallback before pending tools can run. A normal empty reply, timeout or rate limit retains the configured recovery policy.
+
+The final `ctx.tools.guard` check applies to main and delegated calls to `bash`, `pwsh` and `terminal_send`. It checks literal commands and arguments without reading files, resolving DNS or expanding environment values. It recognizes specific remote credential transfers, batch login attempts and flood modes. Loopback destinations retain the existing permissions. A denial reports a category without copying arguments into the error. Normal session history can still contain the original call.
+
+The check adds no model calls and does not inspect chat text. Dynamic scripts, custom plugins and modified clients can bypass it. Keep enforcement for hosted endpoints on the server. The optional Code2Api gateway signals explicit refusals and short pauses for repeated identical requests with `X-Code2Api-Policy` values `refused` and `repeated_refusal`. Other providers work without that header.
+
+With the matching gateway update, three explicit refusals within 60 seconds pause the same member's byte-identical POST to the same Chat Completions, Responses or Messages endpoint for 60 seconds. Requests during the pause return 403 and `Retry-After` before billing or upstream dispatch. They do not extend the pause. The bounded counter keeps member IDs, timestamps and keyed request digests in process memory. It resets on restart and runs independently on each instance. A change to the endpoint or body starts a separate count.
 
 ## Models, throttling and extensions
 
@@ -94,6 +114,7 @@ The first launch initializes `profiles/web/cordis.patch.yml`. Quit the app befor
 ```sh
 pnpm run test:code2api
 pnpm run test:code2api:desktop
+pnpm run test:snapshot -t 'code2api-safety|deepseek-content-refusal'
 node code2api/tests/platforms.mjs
 pnpm exec vitest run packages/credentials/credentials-local/tests packages/llm/llm-pi-ai/tests packages/llm/llm-retry/tests packages/core/agent-default-model/tests packages/api/session-controller/tests/session-models.host.spec.ts
 pnpm run typecheck
@@ -107,6 +128,8 @@ The desktop test needs a graphical session and OS credential storage. It uses a 
 Test models return fixed responses only during tests. Platform checks resolve dependencies for six targets. Before release, verify password encryption, one-time codes, refresh rotation, revocation, credit, default group, first selection and repeat login in an isolated member environment. Exercise installation, upgrade, startup and removal on target systems. Exclude personal credentials and test databases.
 
 ## System installers
+
+In GitHub Actions, select [Package Code2Api DSH](../.github/workflows/code2api-package.yml), choose the `code2api` branch and click **Run workflow**. The three jobs run in parallel. Each platform artifact contains x64 and ARM64 installers and a `SHA256SUMS.txt` file. Download the artifacts from the workflow run within seven days. The workflow leaves tags and releases unchanged.
 
 Prepare Bash, Git, curl, npm, tar, unzip and development dependencies on macOS or Linux. Build from source first. Choose the platform and either `x64` or `arm64`.
 
