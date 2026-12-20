@@ -5,26 +5,16 @@ import { createRequire } from 'node:module'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { parseArgs } from 'node:util'
 import { pack } from '../pack.mjs'
-import { sha256, stageRuntime, targets } from './runtimes.mjs'
+import { artifact, sha256, stageRuntime } from './runtimes.mjs'
 import { desktop } from './electron.mjs'
 import { icons } from './icons.mjs'
 
 const source = import.meta.dirname
 const json = path => JSON.parse(readFileSync(path, 'utf8'))
-const version = json(join(source, '../package.json')).version
-const names = { darwin: 'macOS', linux: 'Linux', win: 'Windows' }
-const extensions = { darwin: 'pkg', linux: 'deb', win: 'exe' }
+export { artifact }
+
 const recipes = { darwin: ['package.sh'], win: ['setup.nsi', 'package.sh'],
   linux: ['code2api-dsh.desktop', 'package.sh'] }
-
-/** Keep filenames unambiguous in GitHub's alphabetical asset list. */
-export function artifact(id) {
-  const target = targets().find(t => t.id === id)
-  if (!target) throw Error('Use one of ' + targets().map(t => t.id).join(', '))
-  const { os, arch } = target
-  const cpu = os === 'linux' && arch === 'x64' ? 'amd64' : arch
-  return { ...target, version, asset: 'Code2Api-DSH-' + version + '-' + names[os] + '-' + cpu + '.' + extensions[os] }
-}
 
 /** Only run npm against an integrity-pinned, published dependency graph. */
 export function checkLock(lock, expectedVersion) {

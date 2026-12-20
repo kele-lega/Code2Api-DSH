@@ -129,7 +129,11 @@ Test models return fixed responses only during tests. Platform checks resolve de
 
 ## System installers
 
-In GitHub Actions, select [Package Code2Api DSH](../.github/workflows/code2api-package.yml), choose the `code2api` branch and click **Run workflow**. The three jobs run in parallel. Each platform artifact contains x64 and ARM64 installers and a `SHA256SUMS.txt` file. Download the artifacts from the workflow run within seven days. The workflow leaves tags and releases unchanged.
+In GitHub Actions, select [Package Code2Api DSH](../.github/workflows/code2api-package.yml) on the `code2api` branch. Leave `release_tag` empty to build without publishing. The three jobs run in parallel. Each platform artifact contains x64 and ARM64 installers and a `SHA256SUMS.txt` file. Download the artifacts from the workflow run within seven days.
+
+To publish, enter the version from [package.json](package.json) prefixed with `v` in `release_tag` and select **Run workflow**. On macOS, you can also sign in to GitHub CLI with write access and double-click [publish.command](publish.command). It submits the remote branch for release and returns immediately. Use `./code2api/publish.command --check` from the repository root for a read-only check.
+
+Publishing requires the private `kele-lega/Code2Api-DSH` repository and the same branch head used for the build. The release job verifies the six installers, uploads them and a combined checksum file to a draft, then checks the size and SHA-256 of each GitHub asset before publishing. If an upload fails, use **Re-run failed jobs** on the same run while the artifacts are available. The job reuses matching files. A conflicting release, draft or completed asset stops publication.
 
 Prepare Bash, Git, curl, npm, tar, unzip and development dependencies on macOS or Linux. Build from source first. Choose the platform and either `x64` or `arm64`.
 

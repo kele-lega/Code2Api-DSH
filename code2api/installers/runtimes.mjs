@@ -5,6 +5,9 @@ import { join } from 'node:path'
 
 const read = file => readFileSync(join(import.meta.dirname, '..', file), 'utf8')
 const systems = ['win', 'darwin', 'linux']
+const version = JSON.parse(read('package.json')).version
+const names = { darwin: 'macOS', linux: 'Linux', win: 'Windows' }
+const extensions = { darwin: 'pkg', linux: 'deb', win: 'exe' }
 
 export async function sha256(file) {
   const hash = createHash('sha256')
@@ -25,6 +28,15 @@ export function targets() {
     const filename = 'node-' + node + '-' + id + (os === 'win' ? '.zip' : '.tar.gz')
     return { os, arch, id, digest, filename, url: 'https://nodejs.org/dist/' + node + '/' + filename }
   })
+}
+
+/** Keep filenames unambiguous in GitHub's alphabetical asset list. */
+export function artifact(id) {
+  const target = targets().find(t => t.id === id)
+  if (!target) throw Error('Use one of ' + targets().map(t => t.id).join(', '))
+  const { os, arch } = target
+  const cpu = os === 'linux' && arch === 'x64' ? 'amd64' : arch
+  return { ...target, version, platform: names[os], asset: 'Code2Api-DSH-' + version + '-' + names[os] + '-' + cpu + '.' + extensions[os] }
 }
 
 /** Stage and verify the official Node runtime before any archive is extracted. */

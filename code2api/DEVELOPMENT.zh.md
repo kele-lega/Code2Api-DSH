@@ -129,7 +129,11 @@ pnpm run doc-sync
 
 ## 构建系统安装程序
 
-在 GitHub Actions 选择 [Package Code2Api DSH](../.github/workflows/code2api-package.yml)，选择 `code2api` 分支并点击 **Run workflow**。三个系统并行打包。每个系统的产物包含 x64、ARM64 两份安装包和一份 `SHA256SUMS.txt`。请在七天内从该次运行页面下载。脚本不会修改标签或发布页。
+在 GitHub Actions 选择 [Package Code2Api DSH](../.github/workflows/code2api-package.yml) 和 `code2api` 分支。将 `release_tag` 留空即可只打包。三个系统并行构建。每个系统的产物包含 x64、ARM64 两份安装包和一份 `SHA256SUMS.txt`。请在七天内从该次运行页面下载。
+
+要发布，在 `release_tag` 中填写带 `v` 前缀的 [package.json](package.json) 版本号，点击 **Run workflow**。在 macOS 上也可用有写权限的账号登录 GitHub CLI，双击 [publish.command](publish.command)。脚本提交远端分支的发布任务后即退出。在仓库根目录运行 `./code2api/publish.command --check` 可进行只读检查。
+
+发布仅限私有仓库 `kele-lega/Code2Api-DSH`，分支最新提交必须与打包时一致。脚本校验六个安装包，连同总校验表上传到草稿，逐一核对 GitHub 附件的大小和 SHA-256 后发布。上传中断时，请在产物有效期内从原任务选择 **Re-run failed jobs**。脚本会复用校验一致的文件。遇到冲突的版本、草稿或已上传文件时会停止发布。
 
 在 macOS 或 Linux 准备 Bash、Git、curl、npm、tar、unzip 和仓库开发依赖。先运行上述源码构建。按系统选择目标，处理器可取 `x64` 或 `arm64`。
 
