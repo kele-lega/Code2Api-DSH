@@ -44,9 +44,10 @@ test('installers expose one graphical workbench without a terminal launcher', ()
   assert.doesNotMatch(deb, /\/usr\/bin\/code2api-dsh/)
   const setup = read('installers/windows/setup.nsi')
   assert.deepEqual(setup.match(/CreateShortcut\s+.*$/gmi), [
-    'CreateShortcut "$SMPROGRAMS\\${APP}.lnk" "$INSTDIR\\program\\Code2ApiDSH.exe"',
+    'CreateShortcut "$SMPROGRAMS\\${APP}.lnk" "${ROOT}\\program\\Code2ApiDSH.exe"',
   ])
   assert.match(setup, /!define MUI_FINISHPAGE_RUN "\$INSTDIR\\program\\Code2ApiDSH\.exe"/)
+  assert.match(setup, /!insertmacro Register "\$INSTDIR"/)
   const mac = read('installers/macos/package.sh')
   assert.match(mac, /CFBundleExecutable -string "\$name"/)
   assert.match(mac, /--install-location \/Applications/)
@@ -55,6 +56,22 @@ test('installers expose one graphical workbench without a terminal launcher', ()
   assert.match(main, /app\.requestSingleInstanceLock\(\)/)
   assert.match(main, /app\.on\('second-instance', \(\) => bringForward\(main\)\)/)
   assert.match(main, /spawn\(node,\[script,'--managed'\], \{[^}]*windowsHide:true,[^}]*stdio:\['pipe','ignore','ignore','ipc'\]/)
+})
+
+test('Windows offers a folder before extraction and checks the same location in silent mode', () => {
+  const setup = readFileSync(new URL('../installers/windows/setup.nsi', import.meta.url), 'utf8')
+  assert.deepEqual(setup.match(/!insertmacro MUI_PAGE_\w+/g), [
+    '!insertmacro MUI_PAGE_WELCOME', '!insertmacro MUI_PAGE_DIRECTORY',
+    '!insertmacro MUI_PAGE_INSTFILES', '!insertmacro MUI_PAGE_FINISH',
+  ])
+  assert.match(setup, /InstallDirRegKey HKCU .*"InstallRoot"/)
+  assert.match(setup, /Function LeaveDirectory\s+Call CheckDirectory/)
+  const install = setup.slice(setup.indexOf('Section "Code2Api DSH"'), setup.indexOf('SectionEnd'))
+  assert.match(install, /Call CheckDirectory[\s\S]+File \/r "payload/)
+  assert.doesNotMatch(install, /StrCpy \$INSTDIR /)
+  assert.ok(install.includes('Rename "$OldRoot\\program" "$OldRoot\\previous"'))
+  assert.ok(install.includes('Rename "$OldRoot\\previous" "$OldRoot\\program"'))
+  assert.doesNotMatch(setup, /RMDir\s+\/r\s+"\$(?:INSTDIR|OldRoot)"/)
 })
 
 test('offline build requires the release version and a pinned npm graph', () => {

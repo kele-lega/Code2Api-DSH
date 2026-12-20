@@ -145,7 +145,7 @@ pnpm run installer:code2api --target win-x64
 
 - macOS 需要 Xcode 命令行工具以及 ditto、plutil、codesign、pkgbuild 和 productbuild。构建过程生成本地临时签名。对外可信发布还需开发者证书、安装包签名和公证。
 - Linux 需要 dpkg-deb 和 GNU coreutils。安装后 Chromium 沙箱辅助程序应由 root 拥有，权限 4755。桌面测试使用普通用户。
-- Windows 安装程序可在 Linux 上通过 NSIS 3.11 构建。x64 安装器使用 amd64-unicode，ARM64 使用兼容的安装器并安装原生 ARM64 程序。支持 `/S` 静默安装。分发前可另行添加发布者签名。
+- Windows 安装程序可在 Linux 上通过 NSIS 3.11 构建。x64 安装器使用 amd64-unicode，ARM64 使用兼容的安装器并安装原生 ARM64 程序。支持 `/S` 静默安装。如需指定目录，请把不带引号的 `/D=D:\Code2Api DSH` 放在命令末尾。静默安装与图形向导使用相同的目录检查。分发前可另行添加发布者签名。
 
 `installer:code2api` 默认写入 `dist/installers`，包含安装程序及其 SHA-256。`--out DIR` 可指定输出目录。`--cache DIR` 从本地读取对应的 Node 和 Electron 官方归档，依赖包仍需 npm 缓存或网络。校验值来自 `runtime/node.json` 和锁定版本 Electron 的 checksums.json。npm 按目标系统和架构安装，禁用安装脚本。`pack:code2api` 仅暂存 Host 文件。
 

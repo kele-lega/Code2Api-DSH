@@ -18,13 +18,15 @@ Code2Api DSH 是基于 DeepSeek Harness 的独立桌面应用。打开后直接�
 
 安装包内置 Electron、Node.js 24.24.0 和应用依赖。建议预留至少 4 GB 空间。从应用菜单启动时只打开工作台，不会弹出终端。再次启动会回到已有窗口。关闭主窗口会停止本机服务。默认项目位于用户目录下的 `Code2Api Projects/deepseek-harness/default-workspace`。也可以选择已有项目。
 
+在 Windows 的“选择安装位置”页面，可输入路径或点击“浏览”选择其他磁盘上的文件夹，例如 `D:\Code2Api DSH`。升级时默认沿用原目录，也可以更改位置。项目和个人设置保留在原处。窗口右上角有最小化、最大化或还原、关闭按钮。拖动顶部空白处可移动窗口，双击可在最大化和还原之间切换。
+
 Linux 建议使用 Debian 12、Ubuntu 22.04 或更新的桌面版本。需有用户 D-Bus 和已解锁的 Secret Service，例如 GNOME Keyring。系统包管理器可能需要联网补齐系统库。以下示例在下载目录运行，请按实际版本和处理器替换文件名。
 
 ```sh
-sudo apt install ./Code2Api-DSH-0.1.3-Linux-amd64.deb
+sudo apt install ./Code2Api-DSH-0.1.4-Linux-amd64.deb
 ```
 
-依赖齐全时也可用 `sudo dpkg -i ./Code2Api-DSH-0.1.3-Linux-amd64.deb`。日常使用请以普通桌面用户启动应用。
+依赖齐全时也可用 `sudo dpkg -i ./Code2Api-DSH-0.1.4-Linux-amd64.deb`。日常使用请以普通桌面用户启动应用。
 
 请对照发布页的 `SHA256SUMS.txt` 核对下载文件。Windows 可用 PowerShell 的 `Get-FileHash 文件名 -Algorithm SHA256`，Mac 用 `shasum -a 256 文件名`，Linux 用 `sha256sum 文件名`。Windows 安装程序没有发布者签名，Mac 安装包没有 Developer ID 签名和公证，系统可能拦截。保留系统安全检查，来源或校验值不符时停止安装。
 

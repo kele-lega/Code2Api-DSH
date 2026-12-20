@@ -48,6 +48,11 @@ function notes() {
   const link = (title, file) => '[' + title + '](' + url + file + ')'
   const download = (title, id) => link(title, artifact(id).asset)
   return [
+    '## Windows 更新',
+    '',
+    '- 安装向导新增「选择安装位置」。可以更换磁盘和文件夹，升级时默认沿用原位置。项目和个人设置留在原处。',
+    '- 主窗口取消独立标题栏。右上角可最小化、最大化、还原或关闭，顶部空白处可拖动和双击。窗口按钮跟随工作台的浅色或深色主题。',
+    '',
     '## 下载安装',
     '',
     '升级前请退出工作台。安装后从系统应用菜单打开 **Code2Api DSH**。' +

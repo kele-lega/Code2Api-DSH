@@ -8,6 +8,7 @@
   <style>
     :root{color-scheme:light dark}
     body{margin:0;height:100vh;display:grid;place-items:center;font:14px/1.5 system-ui;color:light-dark(#191816,#e8e3d8);background:light-dark(#f4f1ea,#101215)}
+    @media (display-mode:window-controls-overlay){ body{-webkit-app-region:drag} }
     main{display:grid;justify-items:center;gap:8px}
     .seal{width:54px;height:54px;background:light-dark(#c1351f,#cf4a33);mask:url(data:image/webp;base64,ICON_DATA) center/contain no-repeat}
     strong{font:500 24px Georgia,serif}

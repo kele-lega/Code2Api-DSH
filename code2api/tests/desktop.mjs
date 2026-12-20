@@ -119,6 +119,50 @@ async function start(shell = desktop, profile = home) {
   assert.equal(context.pages().length,1)
 }
 
+async function checkWindowControls() {
+  const native = process.platform === 'win32'
+  const size = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }))
+  assert.equal(await page.locator('html[data-code2api-caption]').count(), Number(native))
+  if (!native && installed) return
+  // Other platforms exercise the same layout with the CSS fallback for the caption area.
+  if (!native) await page.evaluate(() => document.documentElement.setAttribute('data-code2api-caption', ''))
+  try {
+    const edge = await page.evaluate(() => {
+      const overlay = navigator.windowControlsOverlay
+      return overlay?.visible ? overlay.getTitlebarAreaRect().width : innerWidth - 140
+    })
+    const expand = page.locator('[data-sidebar-right-expand]').first()
+    const rect = await expand.evaluate(button => {
+      const header = button.closest('header')
+      return [header.getBoundingClientRect().top, getComputedStyle(header).webkitAppRegion,
+        getComputedStyle(button).webkitAppRegion, button.getBoundingClientRect().right]
+    })
+    assert.deepEqual(rect.slice(0, 3), [0, 'drag', 'no-drag'])
+    assert.ok(rect[3] <= edge)
+    await expand.click()
+    const collapse = page.locator('[data-sidebar-right-toggle]').first()
+    await page.waitForFunction(right => {
+      const button = document.querySelector('[data-sidebar-right-open] [data-sidebar-right-toggle]')
+      return button && button.getBoundingClientRect().right <= right && getComputedStyle(button).webkitAppRegion === 'no-drag'
+    }, edge)
+    await collapse.click()
+    await expand.waitFor()
+    if (!native) {
+      await page.locator('[data-slot="settings.launcher"] button').first().click()
+      const close = page.locator('[data-shortcut-modal="settings"] > nav + div > button')
+      await close.waitFor()
+      await page.setViewportSize({width:720, height:540})
+      assert.ok(await close.evaluate(el => el.getBoundingClientRect().right <= innerWidth - 140))
+      await close.click()
+    }
+  } finally {
+    if (!native) {
+      await page.evaluate(() => document.documentElement.removeAttribute('data-code2api-caption'))
+      await page.setViewportSize(size)
+    }
+  }
+}
+
 async function stop() {
   if (!child) return
   const timeout = setTimeout(()=>child?.kill('SIGKILL'),15000)
@@ -238,6 +282,8 @@ try {
   assert.ok(landscape.includes(endpoint.origin + '/code2api/hills.webp'))
   const seal = page.locator('[data-slot="sidebar.brand.mark"] span').first()
   assert.ok((await seal.evaluate(node => getComputedStyle(node).maskImage)).includes(endpoint.origin + '/code2api/seal.webp'))
+  phase = 'window controls and header hit targets'
+  await checkWindowControls()
   phase = 'local background and transparency preview'
   await setBackground(page, home)
   phase = 'isolated hub entry and window reuse'

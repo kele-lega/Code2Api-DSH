@@ -145,7 +145,7 @@ pnpm run installer:code2api --target win-x64
 
 - On macOS install the Xcode command line tools, ditto, plutil, codesign, pkgbuild and productbuild. Builds use ad hoc signing. Trusted distribution also requires appropriate developer certificates, package signing and notarization.
 - On Linux use dpkg-deb and GNU coreutils. The installed Chromium sandbox helper must be root-owned with mode 4755. Run desktop tests as an ordinary user.
-- Build Windows installers on Linux with NSIS 3.11. x64 uses amd64-unicode. The ARM64 installer uses a compatible stub and installs native ARM64 binaries. Use `/S` for silent installation. A publisher can sign the installer separately.
+- Build Windows installers on Linux with NSIS 3.11. x64 uses amd64-unicode. The ARM64 installer uses a compatible stub and installs native ARM64 binaries. Use `/S` for silent installation. To choose a directory, pass an unquoted `/D=D:\Code2Api DSH` as the last argument. Silent installs and the wizard use the same directory checks. A publisher can sign the installer separately.
 
 `installer:code2api` writes an installer and its SHA-256 to `dist/installers`. Choose another directory with `--out DIR`. Use `--cache DIR` for local Node and Electron archives. npm dependencies still require a populated cache or network. Pins come from `runtime/node.json` and the locked Electron package's checksums.json. npm uses the target platform and CPU with installation scripts disabled. `pack:code2api` only stages Host files.
 

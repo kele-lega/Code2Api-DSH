@@ -18,13 +18,15 @@ Use a GitHub account with repository access. Choose an installer under Assets on
 
 The installer includes Electron, Node.js 24.24.0 and application dependencies. Allow at least 4 GB of free space. The app opens one workbench window without a terminal. Launching it again brings that window to the front. Closing it stops the local service. You can use an existing project or the default `Code2Api Projects/deepseek-harness/default-workspace` under your home directory.
 
+On Windows, enter a folder on the **Choose Install Location** page or select **Browse** to pick another drive, for example `D:\Code2Api DSH`. Upgrades use your previous location by default. Changing the folder leaves your projects and preferences in place. The minimize, maximize or restore, and close buttons sit in the top right of the workspace. Drag an empty part of the header to move the window or double-click it to maximize or restore.
+
 For Linux, use Debian 12, Ubuntu 22.04 or a newer desktop distribution with user D-Bus and an unlocked Secret Service such as GNOME Keyring. The package manager may need internet access to install system libraries. Run this in your downloads directory with the appropriate version and architecture.
 
 ```sh
-sudo apt install ./Code2Api-DSH-0.1.3-Linux-amd64.deb
+sudo apt install ./Code2Api-DSH-0.1.4-Linux-amd64.deb
 ```
 
-If all dependencies are present, `sudo dpkg -i ./Code2Api-DSH-0.1.3-Linux-amd64.deb` also works. Run the installed app as your regular desktop user.
+If all dependencies are present, `sudo dpkg -i ./Code2Api-DSH-0.1.4-Linux-amd64.deb` also works. Run the installed app as your regular desktop user.
 
 Compare your download to `SHA256SUMS.txt` on the release page. Use `Get-FileHash filename -Algorithm SHA256` in Windows PowerShell, `shasum -a 256 filename` on Mac or `sha256sum filename` on Linux. The Windows installer has no publisher signature. The Mac package lacks Developer ID signing and notarization. The OS may block installation. Keep security checks enabled and stop if the source or checksum is wrong.
 

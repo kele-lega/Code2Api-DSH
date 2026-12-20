@@ -137,6 +137,11 @@ function installMenu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate(menu))
 }
 
+// Keep the native caption buttons and Windows snapping, with the workbench drawn underneath.
+function captionOverlay(dark) {
+  return { height:40, color:'#00000000', symbolColor:dark ? '#e8e3d8' : '#191816' }
+}
+
 function startHost(window, ses) {
   const bin = windows ? 'node.exe' : 'bin/node'
   const node = packaged ? join(runtime,'node',bin) : process.env.CODE2API_DEV_NODE
@@ -159,6 +164,14 @@ function startHost(window, ses) {
     ready = true
     const { origin, secret } = message
     const web = window.webContents
+    if (windows) {
+      web.ipc.on('code2api:caption-theme', (event, dark) => {
+        const frame = event.senderFrame
+        if (stopping || window.isDestroyed() || typeof dark !== 'boolean' ||
+          !frame || frame !== web.mainFrame || URL.parse(frame.url)?.origin !== origin) return
+        window.setTitleBarOverlay(captionOverlay(dark))
+      })
+    }
     ses.webRequest.onBeforeSendHeaders({ urls:['http://*/*','https://*/*','ws://*/*','wss://*/*'] }, (details, reply) => {
       if (stopping || web.isDestroyed()) { reply({cancel:true}); return }
       reply(authorizeRequest(details, web.id, origin, secret))
@@ -188,6 +201,7 @@ async function launch() {
   const window = new BrowserWindow({
     title, width:1220, height:830, minWidth:720, minHeight:540, show:false, autoHideMenuBar:true,
     ...(packaged ? {icon:mark} : {}),
+    ...(windows ? {titleBarStyle:'hidden', titleBarOverlay:captionOverlay(nativeTheme.shouldUseDarkColors)} : {}),
     backgroundColor:nativeTheme.shouldUseDarkColors ? '#101215' : '#f4f1ea',
     webPreferences:{...preferences, preload:join(shell,'preload.cjs'), session:ses},
   })

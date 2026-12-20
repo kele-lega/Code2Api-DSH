@@ -260,3 +260,59 @@ button[data-code2api-start] {
   from { transform: scale(1.12) rotate(-5deg); opacity: .4; }
   70% { transform: scale(.97); }
 }
+
+/* Windows draws its own caption buttons over the existing first row. Chromium
+   publishes their remaining title area in CSS pixels, including at app zoom. */
+html[data-code2api-caption] {
+  --code2api-caption-width: calc(100vw - env(titlebar-area-width, calc(100vw - 140px)));
+  --code2api-caption-height: env(titlebar-area-height, 40px);
+  --dsh-frame-overlay-top: var(--code2api-caption-height);
+}
+html[data-code2api-caption] [data-rightbar-collapsed] [data-slot="main.conversation"] header[data-window-drag] {
+  padding-right: calc(28px + var(--code2api-caption-width));
+}
+html[data-code2api-caption] [data-rightbar-col] [data-dockkit-strip-chrome] {
+  margin-right: var(--code2api-caption-width);
+}
+/* Plugin and task pages scroll as a whole. Keep their scrollports below the buttons. */
+html[data-code2api-caption] [data-global-panel] {
+  position: relative;
+  padding-top: var(--code2api-caption-height);
+}
+html[data-code2api-caption] [data-global-panel]::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: var(--code2api-caption-height);
+  -webkit-app-region: drag;
+}
+@media (max-width: 767px) {
+  /* The full-width settings dialog puts its action row immediately after nav. */
+  html[data-code2api-caption] [data-shortcut-modal="settings"] > nav + div {
+    margin-right: var(--code2api-caption-width);
+  }
+}
+html[data-code2api-caption] body[data-code2api-background]::after {
+  content: "";
+  position: fixed;
+  top: 0;
+  right: 0;
+  width: var(--code2api-caption-width);
+  height: var(--code2api-caption-height);
+  border-bottom-left-radius: 5px;
+  background: color-mix(in srgb, var(--ink-paper) 92%, transparent);
+  pointer-events: none;
+}
+
+/* Only the free portions of the existing header rows move the window. */
+:where(html[data-code2api-caption] *) { -webkit-app-region: initial; }
+html[data-code2api-caption] [data-window-drag] { -webkit-app-region: drag; }
+html[data-code2api-caption] body > div:not(#root),
+html[data-code2api-caption] body > [data-document-portal] > *,
+html[data-code2api-caption] :is([data-window-drag-exclude], [data-shell-leading], [data-shortcut-modal="settings"]),
+html[data-code2api-caption] :where([data-window-drag], [data-window-drag-controls]) :is(
+  button, a, input, select, textarea, summary, [contenteditable="true"], [tabindex],
+  [role="button"], [role="tab"], [role="link"], [role="menu"], [role="dialog"], [role="listbox"]
+) { -webkit-app-region: no-drag; }
+html[data-code2api-caption] [inert],
+html[data-code2api-caption] [inert] * { -webkit-app-region: initial; }

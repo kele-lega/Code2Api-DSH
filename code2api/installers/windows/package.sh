@@ -16,6 +16,10 @@ work=$(mktemp -d ./nsis-build.XXXXXXXX)
 trap 'rm -rf -- "$work"' EXIT
 [[ -f payload/Code2ApiDSH.exe && -f payload/resources/app.asar ]]
 size=$(du -ks payload | cut -f1)
-makensis -V2 "-DARCH=$arch" "-DVERSION=$version" "-DWORK=$work" "-DINSTALLED_SIZE=$size" setup.nsi
+# Allow for both separators and the temporary directory (up to 11 characters).
+longest=$(LC_ALL=C find payload -type f -printf '%P\n' | LC_ALL=C awk 'length > n {n=length} END {print n}')
+max_root=$((259 - 13 - longest))
+[[ "$max_root" -gt 3 ]]
+makensis -V2 "-DMAX_ROOT=$max_root" "-DARCH=$arch" "-DVERSION=$version" "-DWORK=$work" "-DINSTALLED_SIZE=$size" setup.nsi
 test -s "$work/Code2ApiPackage.exe"
 mv "$work/Code2ApiPackage.exe" "$asset"
