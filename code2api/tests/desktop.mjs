@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { createHash } from 'node:crypto'
 import { AsyncEntry } from '@napi-rs/keyring'
-import { checkFirstChat, stageLogin } from './desktop-login.mjs'
+import { checkCatalogRetry, checkFirstChat, stageLegacyCatalog, stageLogin } from './desktop-login.mjs'
 
 const temp = mkdtempSync(join(tmpdir(),'c2a-desktop-'))
 const home = join(temp,'profile')
@@ -248,9 +248,15 @@ try {
     await start(shell,memberHome)
     await checkFirstChat(page)
     await stop()
+    phase = 'legacy catalog offline and same-group retry'
+    await stageLegacyCatalog(memberHome)
+    await start(stageLogin(temp,desktop,true),memberHome)
+    await checkCatalogRetry(page)
+    await stop()
+    console.log('Member catalog passed: offline launch and retry kept the original group, model and effort')
     phase = 'member restart without a second login'
     await start(shell,memberHome)
-    await page.locator('#root [data-model-id=test-agent]').first().waitFor()
+    await page.locator('#root [data-model-id="gpt-6.3-astra"]').first().waitFor()
     await page.locator('#root [data-composer-input=true][contenteditable=true]').first().waitFor()
     assert.equal(await page.locator('#code2api dialog[open]').count(),0)
     await stop()
@@ -319,7 +325,7 @@ try {
   assert.ok(await original.evaluate(node => node.isConnected))
   const box=page.locator('#root [data-composer-input=true]')
   await box.waitFor()
-  await page.locator('#root').getByText('local-text',{exact:true}).first().waitFor()
+  await page.locator('#root [data-model-id="local-text"]').first().waitFor()
   phase = 'advanced settings in the active chat'
   const openModelMenu = async model => {
     await page.locator('#root [data-model-id="'+model+'"]').first().click()
@@ -418,7 +424,7 @@ try {
   await stop()
   await start()
   phase = 'saved model preferences'
-  await page.locator('#root').getByText('local-text',{exact:true}).first().waitFor()
+  await page.locator('#root [data-model-id="local-text"]').first().waitFor()
   assert.equal(await page.locator('#code2api dialog[open]').count(),0)
   await openModelMenu('local-text')
   await page.locator('[data-code2api-advanced]').click()

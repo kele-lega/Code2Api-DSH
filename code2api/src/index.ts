@@ -33,7 +33,8 @@ export async function apply(ctx: Context) {
   const web = ctx.webServer
   const origin = web.getOrigin()
   if (new URL(origin).hostname !== '127.0.0.1') fail('TARGET')
-  const providers = new Providers(ctx, (channel, signal) => manager.authorize(channel, signal))
+  const providers = new Providers(ctx, (channel, signal) => manager.authorize(channel, signal),
+    (channel, ticket) => manager.discardTicket(channel, ticket))
   const childNamespace = 'subagent-model-selection-settings'
   const modelRoute = z.object({ provider: z.string(), model: z.string() })
   const childSettings = z.object({
@@ -43,8 +44,15 @@ export async function apply(ctx: Context) {
   })
   const manager: Manager = new Manager(new Vault(dshHomePath('code2api')), {
     replace: channels => providers.replace(channels),
+    lastCheck: id => providers.lastCheck(id),
     current: () => ctx.agentDefaultModel.currentSelection(),
-    select: (provider, model) => ctx.agentDefaultModel.saveSelection({ provider, model }),
+    async select(provider, model, level) {
+      if (!level) return ctx.agentDefaultModel.saveSelection({ provider, model })
+      const info = await ctx.llm.resolveModelInfo(provider, model)
+      const chosen = info.reasoning?.efforts.find(e => e.id === level)
+      if (!chosen) fail('EFFORT')
+      await ctx.agentDefaultModel.saveSelection({ provider, model, reasoningEffort: chosen.id })
+    },
     children: {
       read() {
         const section = ctx.settings.describe().find(row => row.ns === childNamespace)

@@ -8,17 +8,17 @@ import { Hub, passwordFields } from '../lib/hub.js'
 import { request, retryDelay } from '../lib/http.js'
 import { credentials, mockHub, setup } from './member-fixture.mjs'
 import { normalize } from '../lib/domain.js'
-import { Vault } from '../lib/vault.js'
+import { Vault, open, seal } from '../lib/vault.js'
 import { parseModels, profileFor, transport } from '../lib/providers.js'
 
 const signal = new AbortController().signal
 const now = Math.floor(Date.now()/1000)
 const json = data => Response.json({ success:true, data })
 
-test('MFA flow, device-specific key reconciliation and refresh never expose credentials in management responses',async()=>{
-  const {send,calls}=mockHub({mfa:true,lostPost:true})
+test('MFA flow, session ticket reuse and refresh never expose credentials in management responses',async()=>{
+  const {send,calls}=mockHub({mfa:true})
   const {run,store}=await setup(send)
-  const start=await run('login',credentials)
+  const start=await run('login',{...credentials,quickStart:false})
   assert.equal(start.pending,true)
   assert.doesNotMatch(JSON.stringify(start),/hidden-flow|dummy-password/)
   await run('verify',{code:'123456'})
@@ -29,7 +29,7 @@ test('MFA flow, device-specific key reconciliation and refresh never expose cred
   assert.doesNotMatch(JSON.stringify(result),/short-lived-token|test-member|test-session/)
   assert.equal(result.routes[0].models[0].id,'catalog-entry')
   await run('connect',{group:'a'})
-  assert.equal(calls.filter(c=>c.path==='/api/token/').length,1)
+  assert.equal(calls.filter(c=>c.path==='/api/hub/self/dsh').length,1)
   const resumed=await setup(send,store.state)
   await Promise.all([resumed.run('summary'),resumed.run('summary')])
   assert.equal(calls.filter(c=>c.path.endsWith('refresh')).length,1)
@@ -40,18 +40,18 @@ test('MFA flow, device-specific key reconciliation and refresh never expose cred
 
 test('a mismatched account invalidates the local session and routes',async()=>{
   const {run,store}=await setup(mockHub().send)
-  await run('login',credentials)
+  await run('login',{...credentials,quickStart:false})
   await run('connect',{group:'a'})
   const resumed=await setup(mockHub({mismatch:true}).send,store.state)
   await assert.rejects(resumed.run('summary'),{kind:'EXPIRED'})
   assert.equal((await resumed.run('status')).account,undefined)
   assert.equal(resumed.store.state.routes.length,0)
 })
-test('never requests key material for an unrelated account',async()=>{
+test('never forwards a client ticket for an unrelated account',async()=>{
   const {calls,send}=mockHub({badOwner:true})
   const {run}=await setup(send)
-  await run('login',credentials)
-  await assert.rejects(run('connect',{group:'a'}),{kind:'CREATE'})
+  await run('login',{...credentials,quickStart:false})
+  await assert.rejects(run('connect',{group:'a'}),{kind:'TARGET'})
   assert.ok(!calls.some(c=>c.path.endsWith('/key')))
 })
 test('RSA-OAEP and long password envelopes match the login protocol',()=>{
@@ -223,7 +223,7 @@ test('default selection survives reauthentication only for the same installation
   const {send}=mockHub(config)
   const {run,store}=await setup(send)
   async function signIn() {
-    await run('login',credentials)
+    await run('login',{...credentials,quickStart:false})
     return await run('connect',{group:'a'})
   }
   const first=await signIn()
@@ -233,14 +233,14 @@ test('default selection survives reauthentication only for the same installation
   assert.equal(selection.routes.length,0)
   assert.doesNotMatch(JSON.stringify(store.state),/tester|test-session|test-member|short-lived-token|dummy-password/)
   assert.equal(store.state.preferences.length,1)
-  assert.deepEqual(Object.keys(store.state.preferences[0]).sort(),['model','owner'])
+  assert.deepEqual(Object.keys(store.state.preferences[0]).sort(),['account','model','owner'])
   const again=await signIn()
   assert.equal(again.resumed,true)
   assert.notEqual(again.focus,first.focus)
   assert.deepEqual(again.selected,{provider:again.focus,model:'large'})
   await run('logout')
   const another=await setup(send,{...store.state,device:'010101010101'})
-  await another.run('login',credentials)
+  await another.run('login',{...credentials,quickStart:false})
   assert.equal((await another.run('connect',{group:'a'})).resumed,false)
   config.models=[{id:'small'}]
   assert.equal((await signIn()).resumed,false)
@@ -306,7 +306,7 @@ test('subagent defaults honor revisions, valid catalog entries, disabled provide
   }
   const options={models:[{id:'main'},{id:'agent'}]}
   const {run}=await setup(mockHub(options).send,undefined,children)
-  await run('login',credentials)
+  await run('login',{...credentials,quickStart:false})
   const {focus:id}=await run('connect',{group:'a'})
   await run('select',{id,model:'main'})
   const next={provider:id,model:'agent'}
@@ -340,4 +340,113 @@ test('subagent defaults honor revisions, valid catalog entries, disabled provide
   assert.equal(route.provider,'native')
   const without=await setup(mockHub().send)
   await assert.rejects(without.run('child',{revision:0}),{kind:'CHILD'})
+})
+
+test('catalog distinguishes concrete levels and protocol support from generic reasoning flags',()=>{
+  const models=parseModels({data:[
+    {id:'primary',native_endpoints:['/v1/responses'],reasoning_levels:['high','max','ultra','persistent','high'],modalities:{input:['text','image']}},
+    {id:'second',supported_reasoning_levels:[{effort:'xhigh'},'low']},
+    {id:'third',reasoning:true,supported_parameters:['reasoning']},
+    {id:'chat',native_endpoints:['/v1/chat/completions']},
+    {id:'disabled',reasoning:false,reasoning_efforts:['max']},
+  ]},'openai-responses')
+  assert.deepEqual(models.map(m=>m.reasoning),[['high','max'],['low','xhigh'],undefined,[]])
+  assert.equal(models[0].image,true)
+  assert.equal(models[1].responses,undefined)
+})
+
+test('a generic OpenAI tag does not grant Responses to third-party or non-GPT routes',()=>{
+  const catalog=id=>({data:[{id,supported_endpoint_types:['openai']}]})
+  assert.throws(()=>parseModels(catalog('gpt-6.3-astra'),'openai-responses'),{kind:'FORMAT'})
+  assert.throws(()=>parseModels(catalog('other'),'openai-responses',true),{kind:'FORMAT'})
+})
+
+test('sparse member metadata uses exact deployment defaults and honors explicit catalog limits',()=>{
+  const route={hub:{group:'a',user:1,token:1},protocol:'openai-responses',options:{seconds:30,retries:0},models:[
+    {id:'gpt-6.3-astra'},{id:'gpt-6.2-sol'},{id:'gpt-6.1-sol',context:8192,image:false,reasoning:['low']},
+    {id:'gpt-6.9-astra'},
+  ]}
+  const [astra,sol,limited,unknown]=profileFor(route).models
+  assert.equal(astra.contextWindow,272000)
+  assert.deepEqual(astra.input,['text','image'])
+  assert.equal(sol.contextWindow,500000)
+  assert.equal(limited.contextWindow,8192)
+  assert.deepEqual(limited.input,['text'])
+  assert.deepEqual(limited.reasoningEfforts,{low:'low'})
+  assert.equal(unknown.contextWindow,undefined)
+  assert.deepEqual(unknown.input,['text'])
+  assert.equal(unknown.reasoningEfforts,undefined)
+  assert.equal(profileFor({...route,hub:undefined}).models[0].contextWindow,undefined)
+})
+
+test('member and manual requests leave routing to the server and never carry a fallback hop marker',async()=>{
+  const base='https://api.kelelega.top/v1'
+  const route={base,protocol:'openai-responses',options:{},hub:{user:1,group:'a'}}
+  const url=base+'/responses'
+  for(const member of [true,false]){
+    const request=transport(member?route:{...route,hub:undefined,key:'fixture'},signal,async()=>member?'dsh.fixture.YQ.1':undefined,async(_input,init)=>{
+      assert.equal(init.headers.has('x-aihub-fallback'),false)
+      return Response.json({error:{code:'model_not_found',message:'sensitive routing details'}},{status:503})
+    },()=>assert.fail('a missing route is not a refusal'))
+    const response=await request(url,{method:'POST',headers:{'x-aihub-fallback':'foreign'}})
+    const data=await response.json()
+    assert.equal(response.status,member?404:503)
+    assert.equal(data.error.type,member?'NO_ROUTE':'SERVER')
+    if(member) assert.match(data.error.message,/没有可用渠道/)
+    assert.doesNotMatch(data.error.message,/sensitive|未切换备用|仅限主渠道/)
+  }
+})
+
+test('opening a sealed legacy profile discards only the old member key and preserves the route and manual providers',async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'c2a-member-'))
+  t.after(()=>rmSync(dir,{recursive:true,force:true}))
+  let raw
+  const entry={getPassword:async()=>raw,setPassword:async value=>{raw=value}}
+  const empty=await new Vault(dir,entry).read()
+  const path=join(dir,'channels.v1')
+  const key=Buffer.from(raw,'base64')
+  const manual={id:'c2a-'+'b'.repeat(24),base:'https://other.example/v1',name:'manual',protocol:'openai-responses',key:'sk-manual',models:[{id:'chat'}],options:{seconds:30,retries:0}}
+  const member={...manual,id:'c2a-'+'a'.repeat(24),name:'DSH',key:'sk-old-device',base:'https://api.kelelega.top/v1',hub:{user:1,token:81,group:'pro'}}
+  const profile={...empty,session:{sid:'sid',refresh:'refresh',user:1,username:'tester',expires:now+800},routes:[manual,member]}
+  writeFileSync(path,seal(key,JSON.stringify(profile)))
+  const migrated=await new Vault(dir,entry).read()
+  assert.deepEqual(migrated.routes[0],manual)
+  assert.equal(migrated.routes[1].id,member.id)
+  assert.deepEqual(migrated.routes[1].hub,{user:1,group:'pro'})
+  const bytes=readFileSync(path)
+  assert.doesNotMatch(open(key,bytes),/sk-old-device|"token":81/)
+  assert.deepEqual(await new Vault(dir,entry).read(),migrated)
+  assert.deepEqual(readFileSync(path),bytes)
+  writeFileSync(path,seal(key,JSON.stringify({...profile,session:{...profile.session,user:2}})))
+  await assert.rejects(new Vault(dir,entry).read(),{kind:'VAULT'})
+})
+
+test('client credentials cannot be sent to another host, an extra query, a manual provider or the legacy key path',async()=>{
+  const {run,store,manager}=await setup(mockHub().send)
+  await run('login',credentials)
+  const route=store.state.routes[0]
+  let sent=0
+  const send=async()=>{sent++;return Response.json({})}
+  for(const [candidate,query] of [[{...route,base:'https://other.example/v1'},''],[route,'?key=other'],[{...route,key:'sk-device'},'']]){
+    const request=transport(candidate,signal,manager.authorize.bind(manager),send)
+    await assert.rejects(request(candidate.base+'/responses'+query,{method:'POST'}),error=>['EXPIRED','TARGET'].includes(error.kind))
+  }
+  const manual={...route,base:'https://other.example/v1',key:'manual',hub:undefined}
+  const request=transport(manual,signal,async()=>'dsh.fixture.test.1',send)
+  await assert.rejects(request(manual.base+'/responses',{method:'POST'}),{kind:'TARGET'})
+  assert.equal(sent,0)
+})
+
+test('a rejected gateway override is actionable and never a content refusal or a fallback',async()=>{
+  const base='https://api.kelelega.top/v1'
+  const route={base,protocol:'openai-responses',options:{},hub:{user:1,group:'a'}}
+  const request=transport(route,signal,async()=>'dsh.fixture.YQ.1',async()=>Response.json({
+    error:{code:'dsh_route_mismatch',message:'sensitive routing details'},
+  },{status:422}),()=>assert.fail('a rejected route is not a refusal'))
+  const response=await request(base+'/responses',{method:'POST',body:'{}'})
+  assert.equal(response.status,422)
+  const data=await response.json()
+  assert.equal(data.error.type,'BLOCKED_ROUTE')
+  assert.match(data.error.message,/分组、模型或推理档位/)
+  assert.doesNotMatch(data.error.message,/sensitive/)
 })

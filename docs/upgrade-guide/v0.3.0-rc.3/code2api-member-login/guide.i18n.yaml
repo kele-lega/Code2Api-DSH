@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.3.0-rc.3/code2api-member-login/guide.md
+/:
+  en: bcd79a631036b429
+  zh: 285f9919afe36b71
+/code2api-dsh-member-sign-in-uses-group-authorization:
+  en: 0ca1eae9dfe60a89
+  zh: 91c2ef7801a6d134
+/code2api-dsh-member-sign-in-uses-group-authorization/change:
+  en: ac4dbf08e10bf7e6
+  zh: 35a022a47590d34a
+/code2api-dsh-member-sign-in-uses-group-authorization/migration:
+  en: b922a59886b0306b
+  zh: de501987462ba299

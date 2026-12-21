@@ -9,7 +9,7 @@ const json = data => Response.json({ success:true, data })
 export function mockHub(options = {}) {
   const now = Math.floor(Date.now()/1000)
   const calls = []
-  const tokens = new Map()
+  const tickets = new Set()
   const session = refresh => Response.json({success:true, data:{
     user:{id:refresh && options.mismatch ? 2 : options.user ?? 1, username:'tester'},
     session:{sid:'test-session',expires_at:now + 500},
@@ -20,6 +20,8 @@ export function mockHub(options = {}) {
     assert.equal(new URL(url).origin,HUB)
     assert.equal(init.redirect,'manual')
     const h = init.headers
+    assert.equal(h.get('user-agent'),'Code2Api-DSH/0.1.8')
+    if (pathname === '/api/hub/self/overview') assert.equal(new URL(url).search,'')
     calls.push({path:pathname,cookie:h.get('cookie'),auth:h.get('authorization')})
     if (pathname === '/api/status') return json({quota_per_unit:500000,quota_display_type:'USD',turnstile_check:!!options.verifySite})
     if (pathname === '/api/user/login/encryption-key') return json({enabled:false})
@@ -32,9 +34,9 @@ export function mockHub(options = {}) {
     if (pathname === '/api/user/auth/refresh') return session(true)
     if (pathname === '/api/user/auth/logout') return json(null)
     if (pathname === '/v1/models') {
-      assert.equal(h.get('authorization'),'Bearer sk-test-member')
+      assert.ok(tickets.has(h.get('authorization')))
       assert.equal(h.has('cookie'),false)
-      return Response.json({data:options.models ?? [{id:'catalog-entry'}]})
+      return Response.json({data:options.models ?? [{id:'catalog-entry'},{id:'gpt-6.3-astra'}]})
     }
     assert.equal(h.get('authorization'),'Bearer short-lived-token')
     assert.equal(h.has('cookie'),false)
@@ -43,31 +45,27 @@ export function mockHub(options = {}) {
       pools:options.pools ?? {a:{enabled:true,ratio:1},b:{enabled:false,ratio:1}},
       usage:{total:{count:9,tokens:11,quota:19}},limited:false,
     })
-    if (pathname === '/api/token/search') {
-      const token=tokens.get(new URL(url).searchParams.get('keyword'))
-      return json({items:token?[token]:[]})
-    }
-    if (pathname === '/api/token/') {
-      const {name,group}=JSON.parse(init.body)
-      const token={user_id:options.badOwner?2:options.user ?? 1, name, group, id:17, status:1,expired_time:-1,
-        unlimited_quota:true,remain_quota:0,...options.token}
-      tokens.set(name,token)
+    if (pathname === '/api/hub/self/dsh') {
+      const {group}=JSON.parse(init.body)
+      if (options.unsupported) return new Response(null,{status:404})
       if (options.lostPost) throw new TypeError('disconnected')
-      return json(options.legacy?null:token)
+      if (options.signedOut) return new Response(null,{status:401})
+      const ticket='dsh.fixture.'+Buffer.from(group).toString('base64url')+'.'+calls.length
+      tickets.add('Bearer '+ticket)
+      return json({user:options.badOwner?2:options.user ?? 1,group,ticket,expires:now+275,...options.ticket})
     }
-    if (pathname === '/api/token/17/key') return json({key:'test-member'})
     assert.fail('unexpected request')
   }
   return {send,calls}
 }
 
-export async function setup(send, state=initial(), children) {
+export async function setup(send, state=initial(), children, choice) {
   const store = {state,read:async()=>store.state,write:newState=>{store.state=newState}}
-  let selected={provider:'deepseek-official',model:'deepseek-flash'}
-  const runtime={children,replace:()=>{},current:()=>selected, select:async(provider,model)=>{selected={provider,model}}}
+  let selected=choice ?? {provider:'deepseek-official',model:'deepseek-flash'}
+  const runtime={children,replace:routes=>{runtime.routes=routes},current:()=>selected, select:async(provider,model,level)=>{selected={provider,model,...level?{reasoningEffort:level}:{}}}}
   const manager=new Manager(store,runtime,send)
   await manager.start()
   const run=(action,rest={})=>manager.dispatch({action,...rest},signal)
-  return {run,store,manager}
+  return {run,store,manager,runtime}
 }
 export const credentials={username:'tester',password:'dummy-password'}

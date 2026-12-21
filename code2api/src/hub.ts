@@ -1,6 +1,6 @@
-import { createCipheriv, createHash, createPublicKey, publicEncrypt, randomBytes } from 'node:crypto'
+import { createCipheriv, createPublicKey, publicEncrypt, randomBytes } from 'node:crypto'
 import { z } from 'zod'
-import { HUB, chatModelId, fail, label, secret, session, type Session, type Code, Problem } from './domain.ts'
+import { HUB, memberAgent, chatModelId, preferredTarget, fail, label, secret, session, type Session, type Code, Problem } from './domain.ts'
 import { request } from './http.ts'
 
 const envelope = z.object({ success: z.boolean(), data: z.unknown().optional() })
@@ -26,11 +26,10 @@ const overview = z.object({
   limited: z.boolean(), day: z.string().optional(),
   limits: z.object({ daily: z.number(), monthly: z.number(), minute: z.number() }).optional(),
 })
-const tokenMetadata = z.object({
-  id: z.int().positive(), name: z.string(), user_id: z.int(), group: z.string(), status: z.int(),
-  expired_time: z.number(), unlimited_quota: z.boolean(), remain_quota: z.number(),
+const relayTicket = z.object({
+  user: z.int().positive(), group: label, ticket: secret.regex(/^dsh\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+$/), expires: z.int().positive(),
 })
-const list = z.object({ items: z.array(tokenMetadata).nullable() })
+export type RelayTicket = z.infer<typeof relayTicket>
 const status = z.object({ quota_per_unit: z.number().positive(), quota_display_type: z.string(), turnstile_check: z.boolean() })
 const cookieName = 'hub_new_api_refresh'
 const now = () => Math.floor(Date.now() / 1000)
@@ -72,7 +71,7 @@ export class Hub {
   private async call(path: string, signal: AbortSignal, opts: {
     access?: string, post?: object, session?: Session, refusal?: Code,
   } = {}) {
-    const headers = new Headers({ accept: 'application/json', origin: HUB, 'user-agent': 'Code2Api-Harness/0.1' })
+    const headers = new Headers({ accept: 'application/json', origin: HUB, 'user-agent': memberAgent })
     if (opts.access) headers.set('authorization', 'Bearer ' + opts.access)
     if (opts.session) {
       if (!/^[a-zA-Z0-9_.~+/=-]+$/.test(opts.session.refresh)) fail('FORMAT')
@@ -150,7 +149,7 @@ export class Hub {
     const pools = (data.me.access ?? []).flatMap(group => {
       const pool = data.pools[group]
       if (!pool?.enabled || (pool.models && !pool.models.some(chatModelId))) return []
-      return [{ group, name: pool.name || group, ratio: pool.ratio }]
+      return [{ group, name: pool.name || group, ratio: pool.ratio, target: pool.models?.some(preferredTarget) }]
     })
     return {
       pools, defaultGroup: data.me.group, quota: data.me.quota, concurrent: data.me.concurrent, usage: data.usage.total,
@@ -159,36 +158,18 @@ export class Hub {
     }
   }
 
-  /** Look up only the signed-in member's device and pool. A lost POST response never triggers a second POST. */
-  async provision(grant: Grant, group: string, device: string, signal: AbortSignal) {
-    const { access, session: member } = grant
-    const tag = createHash('sha256').update(group).digest('hex').slice(0, 10)
-    const name = 'Harness-' + device + '-' + tag
-    const find = async () => {
-      const { data } = await this.call('token/search?keyword=' + encodeURIComponent(name) + '&p=1&size=50', signal, { access })
-      const hits = (decode(list, data).items ?? []).filter(t => t.name === name)
-      if (hits.length > 1) fail('CREATE')
-      return hits[0]
+  /** Exchange a dashboard session for a single text group's short-lived relay credential. */
+  async ticket(grant: Grant, group: string, signal: AbortSignal) {
+    let result
+    try {
+      result = await this.call('hub/self/dsh', signal, { access: grant.access, post: { group } })
+    } catch (error) {
+      if (error instanceof Problem && error.kind === 'FORMAT') fail('GATEWAY')
+      throw error
     }
-    let token = await find()
-    if (!token) {
-      try {
-        const created = await this.call('token/', signal, {
-          access, refusal: 'CREATE',
-          post: { name, group, unlimited_quota: true, expired_time: -1, allow_user_quota_query: false },
-        })
-        // Current gateways return the masked token record. Older ones only acknowledge creation.
-        if (created.data != null) token = decode(tokenMetadata, created.data)
-      } catch (error) {
-        if (!(error instanceof Problem) || !['NETWORK','TIMEOUT','SERVER'].includes(error.kind)) throw error
-      }
-      token ??= await find()
-    }
-    if (!token || token.name !== name || token.user_id !== member.user || token.group !== group || token.status !== 1
-      || (token.expired_time !== -1 && token.expired_time <= now())
-      || (!token.unlimited_quota && token.remain_quota <= 0)) fail('CREATE')
-    const result = await this.call('token/' + token.id + '/key', signal, { access, post: {}, refusal: 'CREATE' })
-    const raw = decode(z.object({ key: secret }), result.data).key
-    return { key: raw.startsWith('sk-') ? raw : 'sk-' + raw, hub: { user: member.user, group, token: token.id } }
+    const credential = decode(relayTicket, result.data)
+    if (credential.user !== grant.session.user || credential.group !== group) fail('TARGET')
+    if (credential.expires <= now()) fail('EXPIRED')
+    return credential
   }
 }

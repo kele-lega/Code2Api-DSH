@@ -10,6 +10,7 @@ import { IconGlobeOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/c
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { mountPanel, type AccountSnapshot, type Selection } from '../../../public/panel.js'
 import { registerBackgroundSettings } from './BackgroundSettings.tsx'
+import { QuickModel } from './QuickModel.tsx'
 import styles from './workbench.module.css'
 
 export const inject = ['slots','modelDirectories','conversation','locale','remote']
@@ -70,10 +71,15 @@ function markEmptySlot(button: HTMLButtonElement | null) {
 
 function Start({ useAccount, useCatalog, open, block }: ModelControls & { block(reason: string): () => void }) {
   const state = useAccount(s => s)
-  const available = useCatalog(s => s.routable)
+  const available = useCatalog(s => {
+    const choice = s.current
+    if (!s.routable || !choice?.reasoningEffort || !state.routes.includes(choice.provider)) return s.routable
+    const model = s.groups.find(g => g.id === choice.provider)?.models.find(m => m.id === choice.model)
+    return !!model?.reasoning?.efforts.some(e => e.id === choice.reasoningEffort)
+  })
   const empty = useCatalog(s => s.status === 'ready' && !s.failures.length && !s.groups.some(g => g.models.length))
   const action = available === true ? '' : state.start
-  const reason = empty && action ? state.signIn : state.chooseModel
+  const reason = empty && action && !state.routes.length ? state.signIn : state.chooseModel
   // The native composer applies this to keyboard, click, queued input and attachments together.
   useLayoutEffect(() => {
     if (available === false) return block(reason)
@@ -121,6 +127,17 @@ export function apply(ctx: Context) {
   ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
     name: 'sidebar.footer.action', id: 'code2api-account', order: 90, inject,
   }, Account))
+  ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
+    name: 'conversation.input.dock', id: 'code2api-quick', order: 90,
+    inject: sessionId => {
+      const directory = ctx.modelDirectories.directoryFor(sessionId)
+      return {
+        hooks: { account: panel.store, catalog: directory.store },
+        manageGroups: panel.groups,
+        choose: async (choice: NonNullable<ModelDirectoryState['current']>) => (await directory.select(choice)).ok,
+      }
+    },
+  }, QuickModel))
   ctx.slots.inject('conversation.input.right', () => ctx.slots.register({
     name: 'conversation.input.right', id: 'code2api-start', order: 100,
     inject: sessionId => ({

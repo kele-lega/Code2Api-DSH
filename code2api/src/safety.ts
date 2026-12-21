@@ -231,7 +231,7 @@ function commandRisk(source: string, windows: boolean, depth = 0): Risk | undefi
  */
 export function apply(ctx: Context): void {
   ctx.on('agent/request-error', ({ failure }, next) => {
-    if (failure.code === 'CONTENT_REFUSED') return Promise.resolve(undefined)
+    if (failure.code === 'CONTENT_REFUSED' || failure.code === 'INVALID_REQUEST' || failure.code === 'INVALID_RESPONSE') return Promise.resolve(undefined)
     return next()
   }, { prepend: true })
   ctx.tools.guard((exec: ToolExecution): ToolGuardDenial | undefined => {

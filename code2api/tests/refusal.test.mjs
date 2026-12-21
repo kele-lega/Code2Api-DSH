@@ -28,7 +28,7 @@ const claudeRefusal = [
   anthropicFrame({type:'message_stop'}),
 ]
 
-async function run(t, protocol, first, {expectRefusal=false, retry} = {}) {
+async function run(t, protocol, first, {expectRefusal=false, retry, mismatch=false} = {}) {
   const server = await mockServer([first,{events:textEvents}])
   const ctx = new Context()
   const providers = new Providers(ctx,async()=>{})
@@ -44,13 +44,14 @@ async function run(t, protocol, first, {expectRefusal=false, retry} = {}) {
   })
   let fallback = 0
   ctx.on('agent/request-error', (input,next)=>{
-    if (input.failure.code === 'CONTENT_REFUSED') { fallback++; return Promise.resolve({kind:'retry'}) }
+    if (input.failure.code === 'CONTENT_REFUSED' || input.failure.code === 'INVALID_RESPONSE') { fallback++; return Promise.resolve({kind:'retry'}) }
     return next()
   })
   await ctx.plugin(Safety)
-  const channel={id:'c2a-test',name:'local',protocol,base:server.url,key:'sk-fixture',models:[{id:'m'}],options:{seconds:5,retries:2}}
+  const model = mismatch ? 'codex/gpt-6.3-astra' : 'm'
+  const channel={id:'c2a-test',name:'local',protocol,base:server.url,key:'sk-fixture',models:[{id:model}],options:{seconds:5,retries:2}}
   providers.replace([channel])
-  const agent = await ctx.agentLoop.create('isolated-fixture',{provider:channel.id,model:'m'})
+  const agent = await ctx.agentLoop.create('isolated-fixture',{provider:channel.id,model})
   const idle = agent.whenIdle()
   agent.followup(createUserMessage({content:[{type:'text',text:'Read the documentation for content_filter.'}],source:{kind:'user'}}))
   await idle
@@ -60,7 +61,11 @@ async function run(t, protocol, first, {expectRefusal=false, retry} = {}) {
   assert.equal(fallback,0)
   assert.equal(calls,0)
   assert.equal(events.some(e=>e.type==='tool/call'),false)
-  assert.equal(events.some(e=>e.type==='assistant/message'),!expectRefusal)
+  assert.equal(events.some(e=>e.type==='assistant/message'),!expectRefusal && !mismatch)
+  if (mismatch) {
+    assert.match(JSON.stringify(events.find(e=>e.type==='turn/end').data),/INVALID_RESPONSE/)
+    assert.equal(events.filter(e=>e.type==='assistant/attempt').length,1)
+  }
   if (expectRefusal) {
     const final = events.find(e=>e.type==='turn/end')
     assert.match(JSON.stringify(final.data),/CONTENT_REFUSED/)
@@ -92,3 +97,17 @@ for (const [reason,first] of [
   ['RATE_LIMIT',{status:429,body:'{}'}],
   ['SERVER',{status:503,body:JSON.stringify({error:{code:'server_error',message:'refusal'}})}],
 ]) test(reason+' keeps recovery on the same route',t=>run(t,'openai-completions',first,{retry:reason}))
+
+for (const fault of ['late effort mismatch','missing terminal event']) test(fault+' discards the pending tool call and commits one failed attempt',t=>{
+  const response={id:'resp_guard',model:'codex/gpt-6.3-astra',reasoning:{effort:'max'}}
+  const item={id:'fc_guard',call_id:'call_guard',type:'function_call',name:'fixture',arguments:'{}'}
+  const events=[
+    {type:'response.created',response:{...response,status:'in_progress',output:[]}},
+    {type:'response.output_item.added',output_index:0,item:{...item,arguments:''}},
+    {type:'response.function_call_arguments.delta',output_index:0,item_id:item.id,delta:'{}'},
+    {type:'response.output_item.done',output_index:0,item},
+    {type:'response.completed',response:{...response,reasoning:{effort:'low'},status:'completed',output:[item]}},
+  ].map(anthropicFrame)
+  if (fault==='missing terminal event') events.pop()
+  return run(t,'openai-responses',{events},{mismatch:true})
+})

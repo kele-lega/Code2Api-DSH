@@ -134,6 +134,21 @@ export interface PiAiAdapterOptions {
    * dropping the response body. Only a fixed public message may be passed.
    */
   resolveFetch?: (provider: string, profile: ResolvedPiAiProviderProfile, reportRefusal: (message: string) => void) => typeof fetch
+  /** Choose an exact-model default from its supported levels when the profile has no explicit default. */
+  defaultReasoning?: (api: string, model: string, levels: readonly ModelThinkingLevel[]) => ModelThinkingLevel | undefined
+  /** Per-call protocol checks. Return only fixed public error text, never provider content. */
+  prepareWire?: (request: {
+    api: string
+    model: string
+    effort: string | undefined
+    maxTokens: number | undefined
+    provider: string
+  }) => {
+    invalidRequest: string
+    payload(value: unknown): unknown
+    check(event: unknown): string | undefined
+    finish?(failed: boolean): string | undefined
+  } | undefined
   /** Public guidance shown when a stream carries an explicit provider refusal. */
   refusalMessage?: string
   /** Resolve the optional durable attachment service at request time. */
@@ -443,14 +458,19 @@ export class PiAiAdapter extends LlmAdapter {
     })
   }
 
+  private defaultEffort(model: Model<Api>, profile: ResolvedPiAiProviderProfile) {
+    return profile.reasoning ?? this.config.defaultReasoning?.(model.api, model.id, getSupportedThinkingLevels(model))
+  }
+
   private modelInfo(snapshot: PiAiSnapshot, provider: string, model: string): LlmResolvedModelInfo {
     const profile = this.profileOf(snapshot, provider)
     const resolvedModel = this.modelOf(snapshot, provider, model)
     // A configured level this model cannot take describes as no default, so
     // the request path still refuses it instead of running at `off`.
-    const defaultLevel = profile.reasoning === undefined
+    const selected = this.defaultEffort(resolvedModel, profile)
+    const defaultLevel = selected === undefined
       ? impliedReasoningLevel(resolvedModel)
-      : describableReasoningLevel(resolvedModel, profile.reasoning)
+      : describableReasoningLevel(resolvedModel, selected)
     // Only a cap the deployment configured is a request default; the
     // catalog's `maxTokens` sizes the model and stops there.
     const configuredMaxTokens = profile.configuredMaxTokens.get(model)
@@ -504,8 +524,12 @@ export class PiAiAdapter extends LlmAdapter {
       : options
     const reasoning = resolveReasoningLevel(
       model,
-      options.reasoningEffort ?? profile.reasoning,
+      options.reasoningEffort ?? this.defaultEffort(model, profile),
     )
+    const wire = this.config.prepareWire?.({
+      api: model.api, provider: model.provider, model: model.id, effort: reasoning, maxTokens: options.maxTokens,
+    })
+    let rejected: LlmError | undefined
     const apiKey = await this.config.resolveApiKey(options.provider, profile)
 
     const consumer = new AbortController()
@@ -552,8 +576,22 @@ export class PiAiAdapter extends LlmAdapter {
         ...this.config.resolveFetch === undefined ? {} : {
           fetch: this.config.resolveFetch(options.provider, profile, (message) => { refusal = message }),
         },
+        ...wire === undefined ? {} : {
+          onPayload: (value: unknown) => {
+            try { return wire.payload(value) }
+            catch (error) {
+              rejected = new LlmError(wire.invalidRequest, 'INVALID_REQUEST', { cause: error })
+              throw rejected
+            }
+          },
+        },
         onResponse: (response) => { lastResponse = response },
         onProviderStreamEvent: (event) => {
+          const failure = wire?.check(event)
+          if (failure !== undefined) {
+            rejected = new LlmError(failure, 'INVALID_RESPONSE')
+            throw rejected
+          }
           if (refusal === undefined && providerRefused(model.api, event)) refusal = this.config.refusalMessage ?? REFUSAL_MESSAGE
         },
         ...options.temperature === undefined ? {} : { temperature: options.temperature },
@@ -568,6 +606,7 @@ export class PiAiAdapter extends LlmAdapter {
       try {
         while (true) {
           const result = await watchdog.next(iterator)
+          if (rejected !== undefined && !options.signal?.aborted) throw rejected
           if (result.done) {
             exhausted = true
             return
@@ -578,6 +617,13 @@ export class PiAiAdapter extends LlmAdapter {
               code: 'CONTENT_REFUSED', message: refusal,
             } } }
             return
+          }
+          if (result.value.type === 'finish' && !options.signal?.aborted) {
+            const failure = wire?.finish?.(result.value.reason.kind === 'error')
+            if (failure !== undefined) {
+              rejected = new LlmError(failure, 'INVALID_RESPONSE')
+              throw rejected
+            }
           }
           yield result.value
         }
@@ -591,6 +637,7 @@ export class PiAiAdapter extends LlmAdapter {
         }
       }
     } catch (error: unknown) {
+      if (rejected !== undefined && !options.signal?.aborted) throw rejected
       if (refusal !== undefined && !options.signal?.aborted) {
         throw new LlmError(refusal, 'CONTENT_REFUSED', { cause: error })
       }
@@ -600,6 +647,8 @@ export class PiAiAdapter extends LlmAdapter {
       if (options.signal?.aborted) {
         throw new LlmError('pi-ai request aborted by caller', 'ABORTED', { cause: error })
       }
+      const unverified = wire?.finish?.(true)
+      if (unverified !== undefined) throw new LlmError(unverified, 'INVALID_RESPONSE', { cause: error })
       throw error
     } finally {
       consumer.abort('pi-ai stream consumer stopped')

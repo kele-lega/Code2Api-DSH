@@ -62,7 +62,21 @@ export class Vault implements Store {
     const bytes = readFileSync(this.path)
     const plain = open(this.key, bytes)
     this.stamp = createHash('sha256').update(bytes).digest()
-    return saved.parse(JSON.parse(plain))
+    const data: unknown = JSON.parse(plain)
+    // Migrate verified snapshots only. Drop legacy member API keys, preserving manual keys and route IDs.
+    let migrated = false
+    if (data && typeof data === 'object' && 'routes' in data && Array.isArray(data.routes)) {
+      for (const route of data.routes) {
+        if (route?.hub && Number.isSafeInteger(route.hub.token) && route.hub.token > 0 && typeof route.key === 'string') {
+          delete route.hub.token
+          delete route.key
+          migrated = true
+        }
+      }
+    }
+    const state = saved.parse(data)
+    if (migrated) await this.writeLocked(state)
+    return state
   }
   write(state: State) {
     return withFileLock(this.path, () => this.writeLocked(state))

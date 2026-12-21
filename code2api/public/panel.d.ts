@@ -13,6 +13,10 @@ export interface AccountSnapshot {
   advanced: string
   chooseModel: string
   signIn: string
+  quick: {
+    manageGroups: string, group: string, model: string, effort: string, auto: string, failed: string, confirm: string,
+    change: string, cancel: string, unknown: string, changed: string, alias: string, loading: string
+  }
   routes: readonly string[]
 }
 
@@ -30,6 +34,7 @@ export function mountPanel(locale: string, setLocale: (value: 'en' | 'zh') => vo
   language(locale: string): void
   refresh(): void
   open(): void
+  groups(): void
   advanced(selection?: Selection): void
   dispose(): void
 }

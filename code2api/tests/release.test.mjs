@@ -54,6 +54,9 @@ test('packages contain the intended launchers, patched modules and attribution w
   }
   assert.match(readFileSync(join(stage, 'lib/providers.js'), 'utf8'), /\.\/adapter\.js/)
   assert.match(readFileSync(join(stage, 'lib/adapter.js'), 'utf8'), /CONTENT_REFUSED/)
+  assert.match(readFileSync(join(stage, 'lib/adapter.js'), 'utf8'), /prepareWire/)
+  assert.match(readFileSync(join(stage, 'lib/providers.js'), 'utf8'), /UNVERIFIED/)
+  assert.match(readFileSync(join(stage, 'ui/lib/client.js'), 'utf8'), /data-c2a-effort/)
   assert.match(readFileSync(join(stage, 'lib/safety.js'), 'utf8'), /shell-quote\/parse\.js/)
   const manifest=JSON.parse(readFileSync(join(stage,'package.json'),'utf8'))
   const lock=JSON.parse(readFileSync(join(stage,'package-lock.json'),'utf8'))
